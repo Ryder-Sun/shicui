@@ -1,0 +1,19 @@
+output/
+MediaCrawler/.venv/
+MediaCrawler/browser_data/
+MediaCrawler/data/
+__pycache__/
+*.pyc
+.DS_Store
+secrets/
+
+# 本机运行状态与嵌套仓库历史
+MediaCrawler/.git/
+.pytest_cache/
+node_modules/
+.env
+.env.*
+!.env.example
+*.log
+*.sqlite3
+*.sqlite3-*

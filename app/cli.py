@@ -1,0 +1,239 @@
+# -*- coding: utf-8 -*-
+"""命令行入口与可复用的视频分析流水线。"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Optional
+
+from . import analyze as analyze_mod
+from . import crawl, links, parse_meta, render
+from .audio import extract_audio, probe_duration
+from .config import ASR_MODEL, LLM_MODEL, OUTPUT_DIR, PLATFORM_LABEL, ZGCI_BASE, zgci_api_key
+from .zgci import ZGCI
+from .report_directories import move_to_title, moved_path
+
+
+class PipelineCancelled(RuntimeError):
+    """Raised when a queued/running job has been cancelled."""
+
+
+EventCallback = Callable[[dict], None]
+
+
+def log(step: str, total: int, msg: str):
+    print(f"[{step}/{total}] {msg}", flush=True)
+
+
+def run_pipeline(
+    source_text: str,
+    *,
+    out_root: Path = OUTPUT_DIR,
+    force_login: bool = False,
+    no_comments: bool = False,
+    resume_run_dir: Optional[Path] = None,
+    event: Optional[EventCallback] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> dict:
+    """Run the complete pipeline and return its generated artifacts.
+
+    ``event`` is deliberately a small callback instead of an API-specific
+    object, so the CLI, the FastAPI worker, and future desktop clients can all
+    use the same orchestration code.
+    """
+
+    total = 8
+    started = time.time()
+
+    def emit(step: int, phase: str, message: str, progress: Optional[int] = None, **fields):
+        payload = {"step": step, "total": total, "phase": phase, "message": message}
+        payload.update(fields)
+        if progress is not None:
+            payload["progress"] = max(0, min(100, int(progress)))
+        if event:
+            event(payload)
+        else:
+            log(str(step), total, message)
+
+    def check_cancel():
+        if cancel_check and cancel_check():
+            raise PipelineCancelled("任务已取消")
+
+    text = (source_text or "").strip()
+    if not text:
+        raise ValueError("输入内容为空")
+
+    check_cancel()
+    emit(1, "parse", f"解析输入: {text[:80]}{'…' if len(text) > 80 else ''}", 3)
+    platform, orig_url, final_url = links.parse_input(text)
+    emit(1, "parse", f"平台: {PLATFORM_LABEL[platform]} · {final_url[:100]}", 8)
+
+    cached = None
+    if resume_run_dir:
+        candidate = Path(resume_run_dir).resolve()
+        if not candidate.is_relative_to(Path(out_root).resolve()):
+            raise ValueError("任务缓存目录不在输出目录内")
+        try:
+            contents, comments_raw = crawl.read_all_jsonl(candidate / "crawl")
+            rec = parse_meta.pick_content_record(contents, platform)
+            with (candidate / "audio.wav").open("rb") as audio_file:
+                if rec and audio_file.read(1):
+                    cached = (candidate, rec, comments_raw)
+        except OSError:
+            pass
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
+    run_dir = cached[0] if cached else Path(out_root) / f"{platform}_{stamp}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    emit(1, "parse", "任务输出目录已准备", 8, run_dir=str(run_dir))
+
+    check_cancel()
+    if not cached and crawl.cdp_enabled() and not crawl.cdp_port_open():
+        emit(2, "crawl", "等待本机 Chrome 调试端口 …", 10)
+        if not crawl.wait_cdp_port(300):
+            raise RuntimeError("没等到 Chrome 调试端口，请先启动远程调试后重试")
+    if not cached:
+        need_login = force_login or not crawl.has_login_state(platform)
+        emit(2, "crawl", "MediaCrawler 采集元数据、视频和评论 …", 12)
+        rc, logpath = crawl.run_crawler(
+            platform,
+            final_url,
+            run_dir / "crawl",
+            headless=not (need_login or crawl.cdp_enabled()),
+            get_comments=not no_comments,
+            timeout=900,
+        )
+        check_cancel()
+        if rc != 0:
+            raise RuntimeError(f"MediaCrawler 退出码 {rc}: {crawl.tail_log(logpath)}")
+
+    emit(3, "metadata", "解析元数据 …", 24)
+    if cached:
+        _, rec, comments_raw = cached
+    else:
+        contents, comments_raw = crawl.read_all_jsonl(run_dir / "crawl")
+        rec = parse_meta.pick_content_record(contents, platform)
+        if not rec:
+            raise RuntimeError(f"没有拿到内容记录: {crawl.tail_log(logpath)}")
+    meta = parse_meta.parse_meta(rec, platform)
+
+    video, cover = crawl.find_media_files(run_dir / "crawl")
+    if not cached and video is None:
+        emit(3, "metadata", "媒体目录没有视频，尝试从播放地址下载 …", 27)
+        play_url = parse_meta.extract_play_url(rec, platform)
+        if play_url:
+            video = crawl.download_video_url(play_url, run_dir / "video.mp4", platform)
+    if cover is None and meta.get("cover_url"):
+        cover = crawl.fetch_cover(meta["cover_url"], run_dir)
+    if not cached and video is None:
+        raise RuntimeError("视频文件下载失败，无法继续转写")
+
+    duration = probe_duration(run_dir / "audio.wav" if cached else video) or meta.get("duration_sec") or 0
+    meta["duration_sec"] = duration
+    stats = meta.get("stats") or {}
+    emit(
+        3,
+        "metadata",
+        f"《{meta.get('title', '')[:40]}》 {meta.get('author', '')} · "
+        f"{int(duration) // 60}分{int(duration) % 60:02d}秒 · 赞{stats.get('likes') or 0}",
+        30,
+    )
+
+    check_cancel()
+    emit(4, "audio", "复用已采集的音频" if cached else "ffmpeg 提取音频 …", 38)
+    wav = run_dir / "audio.wav" if cached else extract_audio(video, run_dir / "audio.wav")
+
+    check_cancel()
+    emit(5, "transcribe", f"ZGCI qwen-asr 转写 ({int(duration)}s) …", 45)
+    zgci = ZGCI(ZGCI_BASE, zgci_api_key(), LLM_MODEL, ASR_MODEL)
+    def transcribe_progress(done, count):
+        check_cancel()
+        emit(5, "transcribe", f"音频转写 {done}/{count} 段", 45 + int(13 * done / count))
+
+    transcript, asr_mode = zgci.transcribe_adaptive(wav, duration, progress=transcribe_progress)
+    chars = len(transcript.replace("\n", ""))
+    emit(5, "transcribe", f"转写完成: {chars} 字 · 模式: {asr_mode}", 58)
+
+    check_cancel()
+    emit(6, "analyze", f"ZGCI {LLM_MODEL} 结构化分析 …", 65)
+    comments = parse_meta.parse_comments(comments_raw, platform)
+    analysis = analyze_mod.analyze(zgci, meta, transcript, comments)
+    emit(
+        6,
+        "analyze",
+        f"分析完成: 观点{len(analysis.get('core_points', []))} · "
+        f"结构{len(analysis.get('structure', []))} · 金句{len(analysis.get('quotes', []))}",
+        78,
+    )
+
+    check_cancel()
+    emit(7, "render", "渲染报告和 Markdown 产物 …", 84)
+    models = {"llm": LLM_MODEL, "asr": ASR_MODEL}
+    files = render.write_outputs(meta, analysis, transcript, run_dir, models, text)
+    report = render.render_report(meta, analysis, transcript, comments, cover, run_dir, models)
+
+    from .pptx_export import export_pptx
+
+    pptx_path = export_pptx(analysis.get("slides", []), meta, run_dir / "slides.pptx")
+    if pptx_path:
+        files["slides.pptx"] = pptx_path
+
+    previous_dir = run_dir
+    run_dir = move_to_title(run_dir, meta.get("title"))
+    report = moved_path(report, previous_dir, run_dir)
+    files = {name: moved_path(path, previous_dir, run_dir) for name, path in files.items()}
+    emit(8, "complete", f"全部完成, 耗时 {time.time() - started:.0f}s", 100, run_dir=str(run_dir))
+    return {
+        "platform": platform,
+        "original_url": orig_url,
+        "final_url": final_url,
+        "run_dir": run_dir,
+        "report": report,
+        "files": files,
+        "meta": meta,
+        "analysis": analysis,
+        "transcript": transcript,
+        "models": models,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="视萃", description="视频链接 -> 结构化分析产出物 (MediaCrawler + ZGCI)"
+    )
+    parser.add_argument("text", help="视频链接或平台分享文本 (抖音/B站/小红书)")
+    parser.add_argument("--login", action="store_true", help="强制打开可见浏览器窗口")
+    parser.add_argument("--no-comments", action="store_true", help="不采集评论")
+    parser.add_argument("--out", default=str(OUTPUT_DIR), help="输出根目录")
+    args = parser.parse_args()
+
+    try:
+        result = run_pipeline(
+            args.text,
+            out_root=Path(args.out),
+            force_login=args.login,
+            no_comments=args.no_comments,
+        )
+    except (ValueError, RuntimeError, PipelineCancelled) as exc:
+        print(f"✗ {exc}")
+        sys.exit(1)
+
+    run_dir = result["run_dir"]
+    print()
+    print(f"📁 {run_dir}")
+    print("   └─ report.html   ← 浏览器打开, 全部内容在这一个文件里")
+    for name in (
+        "summary.md", "mindmap.md", "slides.md", "slides.pptx",
+        "transcript.txt", "transcript.srt", "manifest.json",
+    ):
+        if name in result["files"]:
+            print(f"   └─ {name}")
+    print()
+    print(f"打开报告: open \"{result['report']}\"")
+
+
+if __name__ == "__main__":
+    main()

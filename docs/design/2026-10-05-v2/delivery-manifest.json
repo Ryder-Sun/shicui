@@ -1,0 +1,39 @@
+{
+  "mode": "内置imagegen生成及编辑",
+  "reference": "reference.png",
+  "prompts": "prompts.json",
+  "refinements": "refinement-prompts.json",
+  "screens": [
+    {
+      "file": "images/04-report-full.png",
+      "width": 946,
+      "height": 1662
+    },
+    {
+      "file": "images/05-report-explore.png",
+      "width": 1586,
+      "height": 992
+    },
+    {
+      "file": "images/02-import.png",
+      "width": 1586,
+      "height": 992
+    },
+    {
+      "file": "images/03-processing.png",
+      "width": 1586,
+      "height": 992
+    },
+    {
+      "file": "images/01-connect.png",
+      "width": 1586,
+      "height": 992
+    },
+    {
+      "file": "images/06-library.png",
+      "width": 1586,
+      "height": 992
+    }
+  ],
+  "status": "静态原型，示例内容未解析真实视频"
+}

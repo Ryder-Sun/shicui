@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="导入视频链接，阅读基于原视频生成的章节、观点与思维导图。">
+  <title>视萃 · 视频知识库</title>
+  <link rel="icon" href="/assets/logo.png" type="image/png">
+  <link rel="stylesheet" href="/assets/style.css?v=20261010-library-v3">
+  <link rel="stylesheet" href="/assets/library.css?v=20261010-library-v3">
+  <script defer src="/assets/icons.js?v=20261010-library-v3"></script>
+  <script defer src="/assets/app.js?v=20261014-shicui"></script>
+  <link rel="stylesheet" href="/assets/navigation.css?v=20261010-library-v3">
+</head>
+<body>
+  <a class="skip-link" href="#main">跳至正文</a>
+  <header class="site-header">
+    <a class="brand" href="#import" aria-label="视萃，导入视频"><span class="brand-mark" aria-hidden="true"><img src="/assets/logo.png" alt=""></span><span><strong>视萃</strong><small>视频知识工作台</small></span></a>
+    <nav class="primary-nav" aria-label="主导航">
+      <a href="#import" data-page="import"><span data-icon="plus"></span>新建分析</a>
+      <a href="#library" data-page="library"><span data-icon="library"></span>知识库</a>
+    </nav>
+    <button id="account-toggle" class="account-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="account-panel"><span id="account-dot" class="status-dot" aria-hidden="true"></span><span id="account-label">抖音连接</span></button>
+  </header>
+  <dialog id="account-panel" class="account-panel" aria-labelledby="account-heading" aria-describedby="account-message">
+    <div class="dialog-heading"><div><span class="account-eyebrow">账号状态</span><h2 id="account-heading" tabindex="-1">抖音连接</h2></div><button id="account-close" class="dialog-close" aria-label="关闭抖音连接窗口"><span data-icon="close"></span></button></div>
+    <div class="account-content"><div class="account-state"><span id="account-state-mark" class="account-state-mark" aria-hidden="true"></span><div><strong id="account-state-label">正在检查</strong><p id="account-message" role="status">正在读取连接状态…</p></div></div><p class="account-privacy">扫码只在本机完成，登录信息不会上传。</p><div class="qr-frame"><img id="login-qr" class="qr" alt="使用抖音扫描此登录二维码" hidden><p id="qr-hint" class="qr-hint" hidden>打开抖音扫一扫，完成后此窗口会自动更新。</p></div></div>
+    <div class="account-actions"><button id="login-start" class="primary">扫码连接</button><button id="login-logout" class="text-button" hidden>退出登录</button></div>
+  </dialog>
+  <dialog id="logout-dialog" class="account-confirm-dialog" aria-labelledby="logout-heading" aria-describedby="logout-description">
+    <div class="confirm-icon" aria-hidden="true"><span data-icon="logout"></span></div>
+    <h2 id="logout-heading">退出抖音登录？</h2>
+    <p id="logout-description">将移除本机保存的抖音登录信息。下次读取抖音视频前，需要重新扫码连接。</p>
+    <div class="confirm-actions"><button id="logout-cancel" class="text-button">暂不退出</button><button id="logout-confirm" class="primary">退出登录</button></div>
+  </dialog>
+  <main id="main" tabindex="-1">
+    <p id="service-error" class="notice error" role="alert" hidden></p>
+    <section id="page-import" class="page" aria-labelledby="import-heading">
+      <div class="import-hero">
+        <div class="hero-copy">
+          <span class="hero-kicker">视频知识工作台</span>
+          <h1 id="import-heading">把一个视频，整理成<br><em>可复用的知识</em></h1>
+          <p>粘贴链接或分享文本，自动提取重点、章节与可执行观点。</p>
+        </div>
+        <div class="hero-signal" aria-hidden="true"><span></span><span></span><span></span></div>
+      </div>
+      <div class="import-workspace">
+        <form id="import-form">
+          <div class="input-label-row"><label for="video-input">开始一个新分析</label><span class="input-shortcut">⌘ ↵</span></div>
+          <textarea id="video-input" name="text" rows="7" placeholder="粘贴视频链接，或直接粘贴平台分享文本" required aria-describedby="input-hint import-feedback"></textarea>
+          <div class="input-footer"><p id="input-hint" class="muted">支持完整分享文本，重复输入会自动合并。</p><span id="input-count" class="muted">尚未输入</span></div>
+          <div class="form-actions"><button id="import-submit" class="primary" type="submit">开始分析 <span data-icon="arrowUpRight"></span></button><p class="muted">报告生成后自动保存到知识库。</p></div>
+          <div id="import-feedback" class="notice" role="status" hidden></div>
+        </form>
+      </div>
+      <section class="recent-section" aria-labelledby="recent-heading"><div class="section-heading"><h2 id="recent-heading">最近报告</h2><a href="#library">查看知识库 <span aria-hidden="true">→</span></a></div><div id="recent-reports" class="report-list"><p class="empty">正在读取报告…</p></div></section>
+    </section>
+    <section id="page-library" class="page" aria-labelledby="library-heading" hidden>
+      <div class="page-heading library-heading">
+        <div><h1 id="library-heading">知识库</h1><p id="library-summary">正在读取报告…</p></div>
+        <div class="library-header-actions"><button id="auto-group" class="library-button"><span data-icon="library"></span>一键分组</button><button id="manage-groups" class="library-button">管理分组</button></div>
+      </div>
+      <div class="library-workspace">
+        <aside class="library-sidebar" aria-label="知识库分组">
+          <h2>分组</h2><nav id="group-filter" aria-label="筛选报告分组"></nav>
+        </aside>
+        <div class="library-content">
+          <div class="library-content-heading">
+            <div class="library-current"><h2 id="current-group-name">全部报告</h2><span id="current-group-count"></span></div>
+            <label class="search-label"><span class="sr-only">搜索标题、作者或分组</span><input id="report-search" type="search" placeholder="搜索报告、作者或分组"></label>
+          </div>
+          <div class="library-group-action"><button id="export-group-skill" class="library-button" hidden title="转换当前分组的全部报告和原文稿">分组转 Skill <span data-icon="arrowUpRight"></span></button></div>
+          <p id="library-feedback" class="notice" role="status" hidden></p>
+          <div id="library-selection-bar" class="library-selection-bar">
+            <label class="select-all"><input id="select-all-reports" type="checkbox"><span>全选</span></label>
+            <span id="selected-reports-count" aria-live="polite">已选 0 份</span>
+            <div id="selection-actions" class="selection-actions" hidden><label class="move-group-label"><span class="sr-only">将所选报告移至分组</span><select id="move-group"><option value="">未分组</option></select></label><button id="move-reports" class="library-button" disabled>移入分组</button><button id="batch-delete-reports" class="library-button library-button-danger" disabled>删除所选</button><button id="clear-selection" class="library-button library-button-quiet" disabled>取消选择</button></div>
+            <button id="batch-download" class="library-button library-button-accent" disabled>批量下载</button>
+          </div>
+          <div id="library-reports" class="report-list"></div>
+        </div>
+      </div>
+    </section>
+    <dialog id="report-delete-dialog" class="delete-dialog" aria-labelledby="report-delete-heading" aria-describedby="report-delete-description">
+      <h2 id="report-delete-heading">删除报告？</h2>
+      <p id="report-delete-title" class="delete-title"></p>
+      <p id="report-delete-description">报告将从知识库删除，本地报告文件、原文稿和视频会保留。</p>
+      <p id="report-delete-error" class="notice error" role="alert" hidden></p>
+      <div class="delete-actions"><button id="report-delete-cancel">取消</button><button id="report-delete-confirm">删除报告</button></div>
+    </dialog>
+    <dialog id="groups-dialog" aria-labelledby="groups-heading">
+      <div class="dialog-heading"><h2 id="groups-heading">分组管理</h2><button id="groups-close" class="text-button">关闭</button></div>
+      <form id="create-group-form"><label>新建分组 <input id="new-group-name" maxlength="50" required placeholder="输入分组名称"></label><button type="submit" class="text-button">新建</button></form>
+      <p id="groups-feedback" class="notice" role="status" hidden></p>
+      <div id="group-management-list"></div>
+    </dialog>
+    <section id="page-report" class="page report-page" aria-label="视频分析报告" hidden>
+      <div class="report-toolbar"><a id="report-back" href="#library">← 返回知识库</a></div>
+      <p id="report-loading" class="notice" role="status" hidden>正在打开报告…</p>
+      <p id="report-error" class="notice error" role="alert" hidden></p>
+      <iframe sandbox="allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation" id="report-frame" title="完整视频分析报告"></iframe>
+    </section>
+  </main>
+  <dialog id="delete-dialog" class="delete-dialog" aria-labelledby="delete-heading" aria-describedby="delete-description">
+    <span class="delete-symbol" aria-hidden="true"><span data-icon="close"></span></span>
+    <h2 id="delete-heading">删除这条任务？</h2>
+    <p id="delete-title" class="delete-title"></p>
+    <p id="delete-description">任务将从列表中移除，正在进行的处理会停止。已生成的报告和本地文件会保留。</p>
+    <p id="delete-error" class="notice error" role="alert" hidden></p>
+    <div class="delete-actions"><button id="delete-cancel" autofocus>保留任务</button><button id="delete-confirm">删除任务</button></div>
+  </dialog>
+  <aside id="queue-popover" class="queue-popover" aria-live="polite" aria-label="处理队列" data-mode="minimized">
+    <div class="queue-popover-head"><button id="queue-preview" class="queue-label" aria-expanded="false"><strong>处理队列 <span id="active-count" hidden></span></strong><span id="queue-summary">正在读取任务…</span></button><div class="queue-controls"><button id="queue-minimize" aria-label="最小化处理队列">−</button><button id="queue-fullscreen" aria-label="全屏处理队列">⛶</button></div></div><div id="job-feedback" class="notice" role="status" hidden></div>
+    <div id="queue-list" class="queue-list"></div>
+  </aside>
+</body>
+</html>
