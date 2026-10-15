@@ -133,6 +133,8 @@ class Database:
             columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()}
             if "retry_count" not in columns:
                 conn.execute("ALTER TABLE jobs ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0")
+            if "analysis_goal" not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN analysis_goal TEXT NOT NULL DEFAULT ''")
             for key, name in (("education", "教育"), ("cognition", "认知"), ("business", "商业"), ("self_media", "自媒体"), ("other", "其他")):
                 conn.execute(
                     "INSERT OR IGNORE INTO groups(key, name, updated_at) VALUES (?, ?, ?)",
@@ -157,6 +159,7 @@ class Database:
         library_item_id: Optional[str] = None,
         retry_of: Optional[str] = None,
         retry_count: int = 0,
+        analysis_goal: str = "",
     ) -> dict[str, Any]:
         job_id = uuid.uuid4().hex
         timestamp = now_iso()
@@ -164,10 +167,10 @@ class Database:
             conn.execute(
                 """INSERT INTO jobs
                 (id, source_text, source_url, platform, source_kind, library_item_id,
-                 retry_of, retry_count, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                 retry_of, retry_count, created_at, updated_at, analysis_goal)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (job_id, source_text, source_url, platform, source_kind, library_item_id,
-                 retry_of, max(0, int(retry_count or 0)), timestamp, timestamp),
+                 retry_of, max(0, int(retry_count or 0)), timestamp, timestamp, analysis_goal.strip()),
             )
         return self.get_job(job_id)  # type: ignore[return-value]
 

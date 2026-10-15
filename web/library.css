@@ -89,3 +89,16 @@
 #report-delete-description { font-size: 13px; color: var(--muted); }
 #report-delete-confirm { background: #a04432; color: white; }
 @media (min-width: 1001px) and (max-width: 1200px) { .selection-actions { order: 3; width: 100%; } }
+
+.analysis-goal-label { display: block; margin: 20px 0 8px; font-size: 14px; }
+.analysis-goal-label .muted { font-size: 12px; margin-left: 6px; }
+#analysis-goal { min-height: 80px; font-size: 14px; }
+.library-group-action { gap: 8px; flex-wrap: wrap; }
+.topic-summary { margin: 0 0 24px; padding: 20px; border: 1px solid #dfe4ea; border-radius: 12px; background: white; color: #333; font-family: sans-serif; }
+.topic-summary h2 { font-size: 22px; color: #1a3a5c; }
+.topic-summary h3 { margin: 20px 0 8px; font-size: 18px; color: #1a3a5c; }
+.topic-summary ul, .topic-summary ol { padding-left: 24px; }
+.topic-summary li { margin: 8px 0; line-height: 1.8; overflow-wrap: anywhere; }
+.topic-summary a { color: #1a3a5c; text-decoration: underline; }
+.topic-summary .muted { font-size: 13px; color: #666; }
+.topic-citations { white-space: nowrap; }

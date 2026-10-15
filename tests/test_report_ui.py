@@ -57,8 +57,8 @@ def test_safe_offline_report_and_exact_original_text_anchors(tmp_path):
     assert '<img onerror=' not in page
     assert 'javascript:alert(1)' not in page
     assert 'history.replaceState' in page and 'catch (_)' in page
-    assert '<a class="time" href="#ts-3786">1:03:06</a>' in page
-    assert '<a class="time" href="#transcript">回查原文</a>' in page
+    assert '<a class="time" href="#ts-3786">回查原文 · 1:03:06</a>' in page
+    assert '<a class="time" href="#ts-0">回查原文 · 0:00</a>' in page
     parser = ReportParser()
     parser.feed(page)
     assert len(parser.ids) == len(set(parser.ids))

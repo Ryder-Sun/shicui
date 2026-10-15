@@ -77,7 +77,16 @@ def _final_requirements() -> str:
 {SCHEMA_DOC}"""
 
 
-def build_messages(meta: dict, transcript: str, comments: List[dict]) -> List[dict]:
+def _goal_block(analysis_goal: str) -> str:
+    goal = _norm_str(analysis_goal)
+    if not goal:
+        return ""
+    return ("\n【用户学习目的】\n" + goal +
+            "\n请围绕该目的组织摘要、观点的应用意义和知识卡片，给出视频支持的步骤与适用条件。"
+            "目的只决定内容侧重，不能替代原文证据；视频未覆盖的需求请明确说明。\n")
+
+
+def build_messages(meta: dict, transcript: str, comments: List[dict], analysis_goal: str = "") -> List[dict]:
     user = f"""请把下面的视频整理成一份个人知识库记录。
 
 【元数据】
@@ -90,28 +99,28 @@ def build_messages(meta: dict, transcript: str, comments: List[dict]) -> List[di
 {_comments_block(comments)}
 
 {_final_requirements()}"""
-    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
+    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user + _goal_block(analysis_goal)}]
 
 
-def build_outline_messages(meta: dict, transcript: str, comments: List[dict]) -> List[dict]:
+def build_outline_messages(meta: dict, transcript: str, comments: List[dict], analysis_goal: str = "") -> List[dict]:
     user = f"""先只做大纲和证据锚点，不要写营销分析。根据元数据、转写和评论，输出一个 JSON 对象，包含 knowledge.central_question/core_thesis/viewpoints/evidence/timeline/graph/mindmap_md，以及旧字段 core_points/structure。观点先写候选主张，证据 quote 必须逐字摘自转写并带时间；评论不能证明视频事实。mindmap 至少15个节点。
 
 【元数据】\n{_meta_block(meta)}\n\n【转写稿】\n{transcript}\n\n【热门评论】\n{_comments_block(comments)}"""
-    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
+    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user + _goal_block(analysis_goal)}]
 
 
-def build_expansion_messages(meta: dict, transcript: str, outline: dict) -> List[dict]:
+def build_expansion_messages(meta: dict, transcript: str, outline: dict, analysis_goal: str = "") -> List[dict]:
     user = f"""请根据转写稿和下面的大纲，补全一份完整的个人知识库记录。保留大纲中已有且有效的 ID。重点补齐 evidence、derivations（A+B→C）、extensions（视频未明说的新洞察）、knowledge_cards、limitations，并保留旧字段兼容。所有证据要能在转写中定位，推导必须明确标注。
 
 【元数据】\n{_meta_block(meta)}\n\n【转写稿】\n{transcript}\n\n【大纲 JSON】\n{json.dumps(outline, ensure_ascii=False)}\n\n{_final_requirements()}"""
-    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
+    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user + _goal_block(analysis_goal)}]
 
 
-def build_validation_messages(transcript: str, candidate: dict) -> List[dict]:
+def build_validation_messages(transcript: str, candidate: dict, analysis_goal: str = "") -> List[dict]:
     user = f"""你是最后一道证据校验。检查下面候选 JSON：每个 evidence.quote 是否逐字出现在转写稿；时间是否合理；观点、推导、扩展、卡片的 ID 是否有效；哪些结论只是作者口述，哪些是模型推导。输出修订后的完整 JSON，保留所有有效字段。找不到原文的证据不要编造，保留条目但将 support_status 设为 not_found、对应观点 confidence 降为低，并在 limitations 说明。不得新增转写之外的事实。
 
 【转写稿】\n{transcript}\n\n【候选 JSON】\n{json.dumps(candidate, ensure_ascii=False)}\n\n{_final_requirements()}"""
-    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
+    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user + _goal_block(analysis_goal)}]
 
 
 def _extract_json(text: str) -> dict:
@@ -197,7 +206,7 @@ def _norm_knowledge(raw: dict, meta: dict, old_points: List[dict], old_structure
         if not isinstance(item, dict) or not _norm_str(item.get("quote")):
             continue
         eid = _norm_id(item.get("id"), f"e{i}")
-        evidence.append({"id": eid, "kind": _norm_str(item.get("kind"), "transcript"), "time": _norm_str(item.get("time"), "0:00"), "quote": _norm_str(item.get("quote"))[:240], "source": _norm_str(item.get("source"), "视频原述"), "supports": [_norm_id(x, "") for x in _norm_list(item.get("supports")) if _norm_str(x)], "verbatim": bool(item.get("verbatim", True)), "support_status": _norm_str(item.get("support_status"), "supported")})
+        evidence.append({"id": eid, "kind": _norm_str(item.get("kind"), "transcript"), "time": _norm_str(item.get("time")), "quote": _norm_str(item.get("quote"))[:240], "source": _norm_str(item.get("source"), "视频原述"), "supports": [_norm_id(x, "") for x in _norm_list(item.get("supports")) if _norm_str(x)], "verbatim": bool(item.get("verbatim", True)), "support_status": _norm_str(item.get("support_status"), "supported")})
     if not evidence:
         for i, q in enumerate(old_quotes, 1):
             evidence.append({"id": f"e{i}", "kind": "transcript", "time": q["time"], "quote": q["text"][:240], "source": "视频原述", "supports": [], "verbatim": True, "support_status": "supported"})
@@ -290,29 +299,30 @@ def validate(raw: dict, meta: dict, transcript: str = "") -> dict:
     return {"one_liner": _norm_str(raw.get("one_liner")), "tags": [str(t) for t in _norm_list(raw.get("tags"))][:6], "hook": _norm_str(raw.get("hook")), "core_points": points, "structure": structure, "cases": [str(c) for c in _norm_list(raw.get("cases")) if str(c).strip()], "quotes": quotes, "conclusion": conclusion, "mindmap_md": mindmap, "slides": _norm_slides(raw.get("slides")), "reusable": {"hooks": [str(x) for x in _norm_list(reusable_raw.get("hooks"))][:5], "framings": [str(x) for x in _norm_list(reusable_raw.get("framings"))][:5], "expressions": [str(x) for x in _norm_list(reusable_raw.get("expressions"))][:5]}, "knowledge": _norm_knowledge(raw.get("knowledge"), meta, points, structure, quotes, transcript, conclusion or _norm_str(raw.get("one_liner")))}
 
 
-def analyze(zgci, meta: dict, transcript: str, comments: List[dict]) -> dict:
+def analyze(zgci, meta: dict, transcript: str, comments: List[dict], analysis_goal: str = "") -> dict:
     """三轮分析：大纲锚点、知识扩写、证据校验；失败时保留可用的上一步结果。"""
     drafts = []
     candidate = None
     try:
-        candidate = _chat_json(zgci, build_outline_messages(meta, transcript, comments))
+        candidate = _chat_json(zgci, build_outline_messages(meta, transcript, comments, analysis_goal))
         drafts.append({"stage": "outline", "created_at": datetime.now().isoformat(timespec="seconds"), "result": candidate})
     except Exception as e:
         drafts.append({"stage": "outline", "created_at": datetime.now().isoformat(timespec="seconds"), "error": str(e)[:300]})
     if candidate is not None:
         try:
-            candidate = _chat_json(zgci, build_expansion_messages(meta, transcript, candidate))
+            candidate = _chat_json(zgci, build_expansion_messages(meta, transcript, candidate, analysis_goal))
             drafts.append({"stage": "expansion", "created_at": datetime.now().isoformat(timespec="seconds"), "result": candidate})
         except Exception as e:
             drafts.append({"stage": "expansion", "created_at": datetime.now().isoformat(timespec="seconds"), "error": str(e)[:300]})
         try:
-            candidate = _chat_json(zgci, build_validation_messages(transcript, candidate))
+            candidate = _chat_json(zgci, build_validation_messages(transcript, candidate, analysis_goal))
             drafts.append({"stage": "validation", "created_at": datetime.now().isoformat(timespec="seconds"), "result": candidate})
         except Exception as e:
             drafts.append({"stage": "validation", "created_at": datetime.now().isoformat(timespec="seconds"), "error": str(e)[:300]})
     else:
-        candidate = _chat_json(zgci, build_messages(meta, transcript, comments))
+        candidate = _chat_json(zgci, build_messages(meta, transcript, comments, analysis_goal))
         drafts.append({"stage": "single_pass_fallback", "created_at": datetime.now().isoformat(timespec="seconds"), "result": candidate})
     result = validate(candidate, meta, transcript)
+    result["analysis_goal"] = _norm_str(analysis_goal)
     result["analysis_drafts"] = drafts
     return result

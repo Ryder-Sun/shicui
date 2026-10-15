@@ -7,9 +7,9 @@
   <title>视萃 · 视频知识库</title>
   <link rel="icon" href="/assets/logo.png" type="image/png">
   <link rel="stylesheet" href="/assets/style.css?v=20261010-library-v3">
-  <link rel="stylesheet" href="/assets/library.css?v=20261010-library-v3">
+  <link rel="stylesheet" href="/assets/library.css?v=20261015-topics">
   <script defer src="/assets/icons.js?v=20261010-library-v3"></script>
-  <script defer src="/assets/app.js?v=20261014-shicui"></script>
+  <script defer src="/assets/app.js?v=20261015-topics"></script>
   <link rel="stylesheet" href="/assets/navigation.css?v=20261010-library-v3">
 </head>
 <body>
@@ -49,6 +49,8 @@
           <div class="input-label-row"><label for="video-input">开始一个新分析</label><span class="input-shortcut">⌘ ↵</span></div>
           <textarea id="video-input" name="text" rows="7" placeholder="粘贴视频链接，或直接粘贴平台分享文本" required aria-describedby="input-hint import-feedback"></textarea>
           <div class="input-footer"><p id="input-hint" class="muted">支持完整分享文本，重复输入会自动合并。</p><span id="input-count" class="muted">尚未输入</span></div>
+          <label class="analysis-goal-label" for="analysis-goal">你想从视频中获得什么？<span class="muted">（选填，批量视频使用同一目标）</span></label>
+          <textarea id="analysis-goal" name="analysis_goal" rows="2" maxlength="2000" placeholder="例如：我是新手，请整理能照着做的步骤；或帮我准备一份团队分享提纲。"></textarea>
           <div class="form-actions"><button id="import-submit" class="primary" type="submit">开始分析 <span data-icon="arrowUpRight"></span></button><p class="muted">报告生成后自动保存到知识库。</p></div>
           <div id="import-feedback" class="notice" role="status" hidden></div>
         </form>
@@ -69,8 +71,9 @@
             <div class="library-current"><h2 id="current-group-name">全部报告</h2><span id="current-group-count"></span></div>
             <label class="search-label"><span class="sr-only">搜索标题、作者或分组</span><input id="report-search" type="search" placeholder="搜索报告、作者或分组"></label>
           </div>
-          <div class="library-group-action"><button id="export-group-skill" class="library-button" hidden title="转换当前分组的全部报告和原文稿">分组转 Skill <span data-icon="arrowUpRight"></span></button></div>
+          <div class="library-group-action"><button id="generate-group-summary" class="library-button" hidden title="综合当前分组的全部报告，将调用分析模型">生成专题综述</button><button id="export-group-skill" class="library-button" hidden title="转换当前分组的全部报告和原文稿">分组转 Skill <span data-icon="arrowUpRight"></span></button></div>
           <p id="library-feedback" class="notice" role="status" hidden></p>
+          <section id="topic-summary" class="topic-summary" aria-labelledby="topic-summary-heading" hidden></section>
           <div id="library-selection-bar" class="library-selection-bar">
             <label class="select-all"><input id="select-all-reports" type="checkbox"><span>全选</span></label>
             <span id="selected-reports-count" aria-live="polite">已选 0 份</span>

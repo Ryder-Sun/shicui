@@ -136,6 +136,7 @@ class JobManager:
             result = run_pipeline(
                 job["source_text"], event=on_event, cancel_check=cancelled,
                 resume_run_dir=Path(job["run_dir"]) if job.get("run_dir") else None,
+                analysis_goal=job.get("analysis_goal", ""),
             )
             with self._control_lock:
                 if cancelled():
@@ -289,6 +290,7 @@ class JobManager:
             job["source_text"], job["source_url"], job["platform"],
             source_kind=job["source_kind"], library_item_id=job.get("library_item_id"), retry_of=job_id,
             retry_count=int(job.get("retry_count") or 0) + 1,
+            analysis_goal=job.get("analysis_goal", ""),
         )
         if job.get("run_dir"):
             retried = self.db.update_job(retried["id"], run_dir=job["run_dir"])

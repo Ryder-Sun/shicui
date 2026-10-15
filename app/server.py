@@ -31,12 +31,14 @@ from .links import parse_input
 from .render import render_report, REPORT_TEMPLATE, _cover_html
 from .titles import report_filename, clean_title
 from .skill_export import build_group_skill
+from .topic_summary import generate_topic_summary
 
 
 class JobCreateRequest(BaseModel):
     urls: list[str] = Field(default_factory=list, description="视频链接或分享文本")
     text: Optional[str] = Field(default=None, description="一行一个链接的批量文本")
     no_comments: bool = False
+    analysis_goal: str = Field(default="", max_length=2000, description="希望从视频中获得什么")
 
 
 class LibrarySyncRequest(BaseModel):
@@ -225,7 +227,7 @@ async def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
         except ValueError as exc:
             rejected.append({"input": value, "error": str(exc)})
             continue
-        job = db.create_job(value, final_url, platform, source_kind="manual")
+        job = db.create_job(value, final_url, platform, source_kind="manual", analysis_goal=request.analysis_goal.strip())
         accepted.append(job)
         await job_manager.enqueue(job["id"])
     if not accepted:
@@ -383,6 +385,41 @@ def _group_skill_archive(group_id: str) -> tuple[str, bytes]:
 async def export_group_skill(group_id: str) -> Response:
     name, archive = await asyncio.to_thread(_group_skill_archive, group_id)
     return Response(archive, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}.zip"'})
+
+
+def _group_topic_summary(group_id: str) -> dict:
+    group = next((item for item in db.list_report_groups() if item["id"] == group_id), None)
+    if not group:
+        raise HTTPException(status_code=404, detail="分组不存在")
+    reports = db.reports_in_group(group_id)
+    if len(reports) < 2:
+        raise HTTPException(status_code=422, detail="专题综述至少需要两份报告，请先将相关报告移入分组")
+    sources = []
+    for report in reports:
+        path = _safe_path(report["manifest_path"])
+        if not path.is_file():
+            raise HTTPException(status_code=410, detail=f"《{report.get('title') or '未命名报告'}》缺少分析数据，请补齐后再生成")
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            analysis = manifest.get("analysis")
+            if not isinstance(analysis, dict) or not analysis:
+                raise ValueError("缺少分析")
+        except (OSError, ValueError, AttributeError) as exc:
+            raise HTTPException(status_code=422, detail="组内报告的分析数据无法读取，请补齐后再生成") from exc
+        sources.append({"report": report, "analysis": analysis})
+    try:
+        return generate_topic_summary(group, sources)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail="请先在本机配置模型密钥，再生成专题综述") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail="专题综述生成失败或来源校验未通过，请稍后重试") from exc
+
+
+@app.post("/api/v1/report-groups/{group_id}/summary")
+async def create_group_topic_summary(group_id: str) -> dict:
+    return await asyncio.to_thread(_group_topic_summary, group_id)
 
 
 @app.delete("/api/v1/report-groups/{group_id}")

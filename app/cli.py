@@ -35,6 +35,7 @@ def run_pipeline(
     out_root: Path = OUTPUT_DIR,
     force_login: bool = False,
     no_comments: bool = False,
+    analysis_goal: str = "",
     resume_run_dir: Optional[Path] = None,
     event: Optional[EventCallback] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
@@ -160,7 +161,7 @@ def run_pipeline(
     check_cancel()
     emit(6, "analyze", f"ZGCI {LLM_MODEL} 结构化分析 …", 65)
     comments = parse_meta.parse_comments(comments_raw, platform)
-    analysis = analyze_mod.analyze(zgci, meta, transcript, comments)
+    analysis = analyze_mod.analyze(zgci, meta, transcript, comments, analysis_goal)
     emit(
         6,
         "analyze",
@@ -207,6 +208,7 @@ def main():
     parser.add_argument("text", help="视频链接或平台分享文本 (抖音/B站/小红书)")
     parser.add_argument("--login", action="store_true", help="强制打开可见浏览器窗口")
     parser.add_argument("--no-comments", action="store_true", help="不采集评论")
+    parser.add_argument("--analysis-goal", default="", help="希望从视频中获得什么（可选）")
     parser.add_argument("--out", default=str(OUTPUT_DIR), help="输出根目录")
     args = parser.parse_args()
 
@@ -216,6 +218,7 @@ def main():
             out_root=Path(args.out),
             force_login=args.login,
             no_comments=args.no_comments,
+            analysis_goal=args.analysis_goal,
         )
     except (ValueError, RuntimeError, PipelineCancelled) as exc:
         print(f"✗ {exc}")

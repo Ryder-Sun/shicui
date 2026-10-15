@@ -49,7 +49,10 @@ def main():
     if args.reanalyze:
         print("重新运行三轮知识分析 …")
         zgci = ZGCI(ZGCI_BASE, zgci_api_key(), LLM_MODEL, ASR_MODEL)
-        analysis = analyze_mod.analyze(zgci, meta, transcript, comments)
+        analysis = analyze_mod.analyze(
+            zgci, meta, transcript, comments,
+            analysis_goal=analysis.get("analysis_goal", man.get("analysis_goal", "")),
+        )
         models = {"llm": LLM_MODEL, "asr": ASR_MODEL}
         render.write_outputs(meta, analysis, transcript, rd, models, man.get("source_text", ""))
     report = render.render_report(meta, analysis, transcript, comments,

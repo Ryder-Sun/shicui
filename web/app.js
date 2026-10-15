@@ -3,7 +3,7 @@
 window.hydrateIcons?.();
 
 const $ = (id) => document.getElementById(id);
-const state = {jobs: [], reports: [], groups: [], deletingReports: false, activeGroup: "", exportingSkill: false, downloading: false, auth: null, page: "import", reportFrom: "library", loading: true, refreshing: false, selectedReports: new Set(), queueOpen: false};
+const state = {jobs: [], reports: [], groups: [], deletingReports: false, activeGroup: "", exportingSkill: false, summarizingGroup: false, topicSummary: null, downloading: false, auth: null, page: "import", reportFrom: "library", loading: true, refreshing: false, selectedReports: new Set(), queueOpen: false};
 const statuses = {queued: "等待处理", running: "处理中", pausing: "正在暂停", paused: "已暂停", cancelling: "正在取消", succeeded: "报告已生成", failed: "处理失败", cancelled: "已取消"};
 const phases = {queued: "等待处理", starting: "准备处理", parse: "解析链接", crawl: "获取视频", metadata: "读取视频信息", audio: "提取音频", transcribe: "转写音频", analyze: "分析视频内容", render: "生成报告", done: "已完成", completed: "已完成"};
 const platforms = {dy: "抖音", douyin: "抖音", bili: "哔哩哔哩", bilibili: "哔哩哔哩", xhs: "小红书", xiaohongshu: "小红书"};
@@ -96,6 +96,9 @@ function renderReports() {
   $("batch-download").disabled = state.downloading || state.selectedReports.size === 0;
   $("export-group-skill").hidden = !state.groups.some((group) => group.id === state.activeGroup);
   $("export-group-skill").disabled = state.exportingSkill || !state.groups.some((group) => group.id === state.activeGroup && group.report_count > 0);
+  $("generate-group-summary").hidden = !state.groups.some((group) => group.id === state.activeGroup);
+  $("generate-group-summary").disabled = state.summarizingGroup || !state.groups.some((group) => group.id === state.activeGroup && group.report_count >= 2);
+  renderTopicSummary();
   $("move-reports").disabled = state.selectedReports.size === 0;
   $("clear-selection").disabled = state.selectedReports.size === 0;
   $("batch-delete-reports").disabled = state.deletingReports || state.selectedReports.size === 0;
@@ -247,7 +250,7 @@ $("import-form").addEventListener("submit", async (event) => {
   $("import-submit").textContent = "正在提交…";
   notice("import-feedback", "");
   try {
-    const result = await api("/jobs", {method: "POST", body: JSON.stringify({text})});
+    const result = await api("/jobs", {method: "POST", body: JSON.stringify({text, analysis_goal: $("analysis-goal").value.trim()})});
     const rejected = result.rejected || [];
     if (rejected.length) {
       // Keep rejected inputs editable while accepted videos enter the queue.
@@ -561,4 +564,38 @@ $("video-input").addEventListener("keydown", event => {
   if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !$("import-submit").disabled) {
     event.preventDefault(); $("import-form").requestSubmit();
   }
+});
+
+function renderTopicSummary() {
+  const summary = state.topicSummary;
+  const panel = $("topic-summary");
+  panel.hidden = !summary || summary.group_id !== state.activeGroup;
+  if (panel.hidden) return;
+  const sources = new Map(summary.sources.map((source, index) => [source.report_id, {...source, number: index + 1}]));
+  const sections = [["common_themes", "共同主题"], ["consensus", "共识"], ["differences", "分歧与不同侧重"], ["actions", "行动建议"]];
+  panel.innerHTML = `<div class="section-heading"><h2 id="topic-summary-heading">${escape(summary.title)}</h2><button id="download-topic-summary" class="library-button" type="button">下载综述</button></div><p class="muted">模型综合 · ${summary.sources.length} 份来源报告</p>${sections.map(([key, label]) => `<section><h3>${label}</h3>${summary[key].length ? `<ul>${summary[key].map((item) => `<li>${escape(item.text)} <span class="topic-citations">${item.source_ids.map((id) => {const source = sources.get(id); return source ? `<a href="#report/${encodeURIComponent(id)}" title="${escape(source.title)}">[${source.number}]</a>` : "";}).join(" ")}</span></li>`).join("")}</ul>` : '<p class="muted">现有资料不足以形成有来源支撑的结论。</p>'}</section>`).join("")}<section><h3>来源报告</h3><ol>${summary.sources.map((source) => `<li><a href="#report/${encodeURIComponent(source.report_id)}">${escape(source.title)}</a>${source.input_truncated ? '<span class="muted">（使用部分分析内容）</span>' : ""}</li>`).join("")}</ol></section>${summary.limitations.map((item) => `<p class="muted">${escape(item)}</p>`).join("")}`;
+}
+
+$("generate-group-summary").addEventListener("click", async () => {
+  const group = state.groups.find((item) => item.id === state.activeGroup);
+  if (!group || state.summarizingGroup) return;
+  state.summarizingGroup = true;
+  const button = $("generate-group-summary");
+  button.disabled = true; button.textContent = "正在生成…";
+  notice("library-feedback", `正在综合「${group.name}」全部报告，将调用分析模型。`);
+  try {
+    state.topicSummary = await api(`/report-groups/${encodeURIComponent(group.id)}/summary`, {method: "POST"});
+    notice("library-feedback", "专题综述已生成，可点击来源编号回查，或下载保存。");
+  } catch (error) {notice("library-feedback", error.message, true);}
+  finally {state.summarizingGroup = false; button.textContent = "生成专题综述"; renderReports();}
+});
+
+$("topic-summary").addEventListener("click", (event) => {
+  if (!event.target.closest("#download-topic-summary") || !state.topicSummary) return;
+  const summary = state.topicSummary;
+  const url = URL.createObjectURL(new Blob([summary.markdown.replaceAll("](/api/v1/reports/", `](${location.origin}/api/v1/reports/`)], {type: "text/markdown;charset=utf-8"}));
+  const anchor = document.createElement("a");
+  anchor.href = url; anchor.download = `${summary.title.replace(/[\\/:*?"<>|]/g, "_")}.md`;
+  document.body.append(anchor); anchor.click(); anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 });

@@ -5,6 +5,7 @@ import json
 import re
 import base64
 import mimetypes
+import unicodedata
 from pathlib import Path
 from typing import List
 
@@ -119,7 +120,9 @@ def _summary_html(analysis: dict, knowledge: dict) -> str:
     thesis_html = f'<p class="summary-thesis">{_e(thesis)}</p>' if thesis and thesis != one_liner else ""
     insights_html = "".join(f'<li>{_e(item)}</li>' for item in insights)
     insights_block = f'<div class="summary-insights"><h3>可带走的洞察</h3><ul>{insights_html}</ul></div>' if insights_html else ""
-    body = f'<div class="summary"><div class="summary-block"><p>{_e(one_liner)}</p>{thesis_html}{tags_html}</div>{insights_block}</div>'
+    goal = analysis.get("analysis_goal")
+    goal_html = f'<p class="reading-goal"><strong>阅读目标：</strong>{_e(goal)}</p>' if goal else ""
+    body = goal_html + f'<div class="summary"><div class="summary-block"><p>{_e(one_liner)}</p>{thesis_html}{tags_html}</div>{insights_block}</div>'
     return _section("summary", "核心概括", body)
 
 
@@ -130,7 +133,42 @@ def _knowledge_parts(knowledge: dict):
     return viewpoints, by_id
 
 
-def _points_html(knowledge: dict, legacy_points: list, available=None) -> str:
+def _quote_key(text: str) -> str:
+    return "".join(char for char in str(text or "") if not char.isspace() and not unicodedata.category(char).startswith("P"))
+
+
+def _transcript_segments(transcript: str) -> list:
+    segments, used = [], set()
+    for line in (transcript or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        match = re.match(r"^\[((?:\d+:)?\d+:\d{2})\]\s*(.*)", line)
+        time = match.group(1) if match else ""
+        sec = _time_sec(time)
+        anchor = f"ts-{sec}" if sec is not None and sec not in used else f"source-{len(segments) + 1}"
+        used.add(sec)
+        segments.append({"id": anchor, "text": match.group(2) if match else line, "time": time, "sec": sec})
+    return segments
+
+
+def _evidence_segment(evidence: dict, segments: list):
+    quote = _quote_key(evidence.get("quote"))
+    if not quote or evidence.get("kind") == "comment":
+        return None, "原文未定位"
+    matches = [segment for segment in segments if quote in _quote_key(segment["text"])]
+    if len(matches) == 1:
+        return matches[0], ""
+    if len(matches) > 1:
+        sec = _time_sec(evidence.get("time"))
+        timed = [segment for segment in matches if sec is not None and segment["sec"] == sec]
+        if len(timed) == 1:
+            return timed[0], ""
+        return None, "原文多处出现"
+    return None, "原文未定位"
+
+
+def _points_html(knowledge: dict, legacy_points: list, segments=None) -> str:
     viewpoints, evidence_by_id = _knowledge_parts(knowledge)
     if not viewpoints:
         viewpoints = [{"title": item.get("title"), "claim": item.get("detail"), "evidence_ids": []} for item in legacy_points]
@@ -139,13 +177,18 @@ def _points_html(knowledge: dict, legacy_points: list, available=None) -> str:
         proofs = []
         for evidence_id in item.get("evidence_ids", [])[:2]:
             evidence = evidence_by_id.get(evidence_id)
-            if not evidence or evidence.get("support_status") == "not_found":
+            if not evidence:
                 continue
             quote = _e(evidence.get("quote"))
-            time = evidence.get("time") or ""
-            anchor = _time_anchor(time, available)
-            label = _e(time) if anchor != "#transcript" else "回查原文"
-            proofs.append(f'<div class="proof-item"><a class="time" href="{anchor}">{label}</a>{quote}</div>')
+            segment, status = _evidence_segment(evidence, segments or [])
+            if segment:
+                label = f'回查原文 · {segment["time"]}' if segment["time"] else "回查原文"
+                link = f'<a class="time" href="#{segment["id"]}">{_e(label)}</a>'
+                if segment["sec"] is not None:
+                    link += f' <button class="seek-video" type="button" data-seek="{segment["sec"]}" aria-label="视频定位到 {_e(segment["time"])}">视频定位</button>'
+            else:
+                link = f'<span class="evidence-status">{status}</span>'
+            proofs.append(f'<div class="proof-item">{link}<span class="proof-quote">{quote}</span></div>')
         proof_html = '<div class="claim-proof">' + "".join(proofs) + '</div>' if proofs else ""
         rows.append(f'<article class="claim-row"><h3>{_e(item.get("title") or "核心观点")}</h3><p class="claim-text">{_e(item.get("claim"))}</p>{proof_html}</article>')
     return _section("points", "核心观点", "".join(rows))
@@ -307,19 +350,9 @@ def _transcript_html(transcript: str) -> str:
     if not transcript.strip():
         return ""
     out = []
-    used = set()
-    for line in transcript.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        match = re.match(r"^\[((?:\d+:)?\d+:\d{2})\]\s*(.*)", line)
-        if match:
-            sec = _time_sec(match.group(1))
-            anchor = f' id="ts-{sec}"' if sec not in used else ""
-            used.add(sec)
-            out.append(f'<p{anchor}><span class="ts">{_e(match.group(1))}</span>{_e(match.group(2))}</p>')
-        else:
-            out.append(f'<p class="source-line">{_e(line)}</p>')
+    for segment in _transcript_segments(transcript):
+        timestamp = f'<span class="ts">{_e(segment["time"])}</span>' if segment["time"] else ""
+        out.append(f'<p id="{segment["id"]}" tabindex="-1">{timestamp}{_e(segment["text"])}</p>')
     body = "".join(out)
     return _section("transcript", "原文回查", f'<div class="transcript">{body}</div>')
 
@@ -354,7 +387,7 @@ def render_report(meta, analysis, transcript, comments, cover_path, run_dir, mod
         "__COVER__": _cover_html(cover_path),
         "__VIDEO__": _video_html(meta, cover_path, run_dir),
         "__SUMMARY_SECTION__": _summary_html(analysis, knowledge),
-        "__POINTS_SECTION__": _points_html(knowledge, analysis.get("core_points", []), available),
+        "__POINTS_SECTION__": _points_html(knowledge, analysis.get("core_points", []), _transcript_segments(transcript)),
         "__TIMELINE_SECTION__": _timeline_html(knowledge, analysis.get("structure", []), duration, available),
         "__MINDMAP_SECTION__": _section("mindmap", "思维导图", _mindmap_html(analysis.get("mindmap_md", ""))),
         "__STRUCTURED_SECTION__": _structured_html(analysis, knowledge),
