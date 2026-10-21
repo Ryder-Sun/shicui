@@ -52,6 +52,7 @@ def test_goal_submission_topic_citations_and_download(tmp_path):
         page.route('**/*', serve)
         page.goto('http://shicui.test/')
         page.locator('#video-input').fill('https://www.douyin.com/video/123')
+        page.locator('#goal-toggle').click()
         page.locator('#analysis-goal').fill('请整理新手步骤')
         page.locator('#import-submit').click()
         page.wait_for_function('document.getElementById("import-submit").disabled === false')

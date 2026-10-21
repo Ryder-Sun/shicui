@@ -59,7 +59,7 @@ function failureMessage(job) {
 
 function reportRows(reports, emptyText, selectable = true) {
   if (!reports.length) return `<p class="empty">${escape(emptyText)}${state.reports.length ? "" : ' <a href="#import">导入视频 →</a>'}</p>`;
-  return reports.map((report) => `<article class="report-row${selectable ? "" : " report-row-compact"}${selectable && state.selectedReports.has(report.id) ? " is-selected" : ""}">${selectable ? `<label class="report-select"><input type="checkbox" data-report-id="${escape(report.id)}" ${state.selectedReports.has(report.id) ? "checked" : ""}><span class="sr-only">选择报告</span></label>` : ""}<div class="row-main"><a class="row-title" href="#report/${encodeURIComponent(report.id)}">${escape(videoTitle(report.title || "未命名视频报告"))}</a><div class="row-meta">${[report.author, platforms[report.platform] || "视频", state.groups.find((group) => group.id === report.group_id)?.name || "未分组", date(report.created_at)].filter(Boolean).map((value) => `<span>${escape(value)}</span>`).join("")}</div></div><div class="row-actions"><a href="#report/${encodeURIComponent(report.id)}">阅读报告</a><a href="${reportUrl(report.id, "download")}" download>下载</a>${selectable ? `<button class="report-delete-button" data-delete-report="${escape(report.id)}" aria-label="删除报告：${escape(videoTitle(report.title))}">删除</button>` : ""}</div></article>`).join("");
+  return reports.map((report) => `<article class="report-row${selectable ? "" : " report-row-compact"}${selectable && state.selectedReports.has(report.id) ? " is-selected" : ""}">${selectable ? `<label class="report-select"><input type="checkbox" data-report-id="${escape(report.id)}" ${state.selectedReports.has(report.id) ? "checked" : ""}><span class="sr-only">选择报告</span></label>` : ""}<a class="report-cover" href="#report/${encodeURIComponent(report.id)}" tabindex="-1" aria-hidden="true"><img src="${reportUrl(report.id, "cover")}" alt="" loading="lazy" onerror="this.remove()"><span class="report-cover-fallback">视频</span></a><div class="row-main"><a class="row-title" href="#report/${encodeURIComponent(report.id)}">${escape(videoTitle(report.title || "未命名视频报告"))}</a><div class="row-meta">${[report.author, platforms[report.platform] || "视频", state.groups.find((group) => group.id === report.group_id)?.name || "未分组", date(report.created_at)].filter(Boolean).map((value) => `<span>${escape(value)}</span>`).join("")}</div></div><div class="row-actions"><a href="#report/${encodeURIComponent(report.id)}">阅读报告</a><a href="${reportUrl(report.id, "download")}" download>下载</a>${selectable ? `<button class="report-delete-button" data-delete-report="${escape(report.id)}" aria-label="删除报告：${escape(videoTitle(report.title))}">删除</button>` : ""}</div></article>`).join("");
 }
 
 function filteredReports() {
@@ -114,8 +114,6 @@ function coverUrl(job) {
 
 function renderJobs() {
   const count = state.jobs.filter(active).length;
-  $("active-count").hidden = count === 0;
-  $("active-count").textContent = count;
   $("queue-summary").textContent = count ? `${count} 个任务进行中` : `${state.jobs.filter((job) => job.status === "succeeded").length} 份报告已生成`;
   const rows = state.jobs.length ? state.jobs.map((job) => {
     const report = state.reports.find((item) => item.job_id === job.id);
@@ -248,6 +246,7 @@ $("import-form").addEventListener("submit", async (event) => {
   if (!text) {notice("import-feedback", "请先粘贴视频链接或分享文本。", true); $("video-input").focus(); return;}
   $("import-submit").disabled = true;
   $("import-submit").textContent = "正在提交…";
+  showGoal(!$("goal-field").hidden && Boolean($("analysis-goal").value.trim()));
   notice("import-feedback", "");
   try {
     const result = await api("/jobs", {method: "POST", body: JSON.stringify({text, analysis_goal: $("analysis-goal").value.trim()})});
@@ -264,7 +263,7 @@ $("import-form").addEventListener("submit", async (event) => {
     updateInputCount();
     await refresh();
   } catch (error) {notice("import-feedback", error.message, true);}
-  finally {$("import-submit").disabled = false; $("import-submit").innerHTML = '开始分析 <span data-icon="arrowUpRight"></span>'; window.hydrateIcons?.();}
+  finally {$("import-submit").disabled = false; $("import-submit").innerHTML = `开始分析（${submitKey}） <span data-icon="arrowUpRight"></span>`; window.hydrateIcons?.();}
 });
 
 function updateInputCount() {
@@ -272,6 +271,22 @@ function updateInputCount() {
   $("input-count").textContent = count ? `${count} 条输入` : "尚未输入";
 }
 $("video-input").addEventListener("input", updateInputCount);
+const submitKey = navigator.platform.includes("Mac") ? "⌘ ↵" : "Ctrl ↵";
+$("import-submit").title = `${submitKey} 快速开始分析`;
+$("import-submit").setAttribute("aria-keyshortcuts", submitKey);
+const goalToggle = $("goal-toggle");
+const goalField = $("goal-field");
+function showGoal(open) {
+  goalField.hidden = !open;
+  goalToggle.setAttribute("aria-expanded", String(open));
+  goalToggle.textContent = $("analysis-goal").value.trim() || open ? "学习目标已设置" : "＋ 学习目标";
+  goalToggle.classList.toggle("is-active", open || Boolean($("analysis-goal").value.trim()));
+}
+goalToggle.addEventListener("click", () => {
+  showGoal(goalField.hidden);
+  if (!goalField.hidden) $("analysis-goal").focus();
+});
+$("analysis-goal").addEventListener("input", () => showGoal(!goalField.hidden));
 document.querySelectorAll("[data-prompt]").forEach((button) => button.addEventListener("click", () => {
   const input = $("video-input");
   input.value = button.dataset.prompt || "";

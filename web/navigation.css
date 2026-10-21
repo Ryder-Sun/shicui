@@ -1,5 +1,5 @@
 /* Shared navigation surface; overrides the legacy header cascade. */
-.site-header { position:relative; display:flex; width:calc(100% - 48px); max-width:1240px; margin:20px auto 0; padding:10px 0 18px; min-height:76px; gap:24px; border:0; border-bottom:1px solid #e6dcd1; border-radius:0; background:transparent; box-shadow:none; }
+.site-header { position:relative; display:flex; width:calc(100% - 48px); max-width:1240px; margin:20px auto 0; padding:10px 0 18px; min-height:76px; gap:24px; border:0; border-bottom:0; border-radius:0; background:transparent; box-shadow:none; }
 .site-header .brand { gap:10px; }
 .site-header .brand small { display:none; }
 .site-header .brand strong { font-size:19px; }
@@ -27,9 +27,10 @@
 .delete-actions button { border:0; border-radius:6px; padding:10px 18px; background:#f1e9df; color:var(--ink); font-size:14px; }
 #delete-confirm { background:#a23f2b; color:white; }
 #delete-confirm:hover { background:#87301f; }
-.import-workspace { display:block; padding:0; border:1px solid #e2d9cf; border-radius:14px; background:#fffdf9; box-shadow:0 12px 30px rgba(55,42,31,.05); overflow:visible; }
-.import-workspace form { padding:28px 32px 30px; }
-.import-workspace textarea { min-height:190px; font-size:16px; }
+.import-workspace { display:block; padding:0; border:1px solid #e2d9cf; border-radius:14px; background:#fffdf9; box-shadow:0 12px 30px rgba(55,42,31,.05); overflow:hidden; }
+.import-workspace form { padding:10px 6px 8px; }
+.import-workspace form .notice { margin:12px 12px 0; }
+.import-workspace textarea { min-height:96px; font-size:15px; }
 .input-label-row { padding-bottom:12px; border-bottom:1px solid #eee4da; }
 .form-actions { justify-content:space-between; }
 @media(max-width:760px) {
@@ -38,8 +39,8 @@
  .site-header nav.primary-nav a { flex:1; justify-content:center; padding:0 8px; font-size:13px; }
  .site-header .account-button { font-size:12px; }
  .account-panel { top:136px; right:16px; width:min(310px,calc(100% - 32px)); }
- .import-workspace form { padding:22px 20px; }
- .import-workspace textarea { min-height:170px; }
+ .import-workspace form { padding:8px 2px 6px; }
+ .import-workspace textarea { min-height:88px; }
 }
 
 /* One document scroll surface, with consistent compact page gutters. */
@@ -69,8 +70,8 @@ body.queue-fullscreen{overflow:hidden}
 #page-import .hero-copy h1{font-size:clamp(30px,3.5vw,44px)}
 #page-import .hero-copy p{margin-top:8px}
 #page-import .import-workspace{max-width:none}
-#page-import .import-workspace form{padding:22px 28px 24px}
-#page-import .import-workspace textarea{min-height:132px}
+#page-import .import-workspace form{padding:10px 6px 8px}
+#page-import .import-workspace textarea{min-height:96px}
 #page-import .recent-section{margin-top:22px}
 .queue-popover{border:1px solid #d9cec1;border-radius:12px;background:rgba(255,253,249,.98);box-shadow:0 16px 44px rgba(42,32,25,.18);backdrop-filter:blur(14px)}
 .queue-popover[data-mode="preview"]{width:min(620px,calc(100vw - 32px))}
