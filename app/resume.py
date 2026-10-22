@@ -5,7 +5,13 @@ import json
 from pathlib import Path
 
 from . import analyze as analyze_mod
-from . import crawl, parse_meta, render
+from . import render
+
+try:  # 采集链: 商业构建不含 app/sources，续渲退化为直接读 manifest
+    from .sources import crawl, parse_meta
+except ImportError:
+    crawl = None
+    parse_meta = None
 from .config import ASR_MODEL, LLM_MODEL, ZGCI_BASE, zgci_api_key
 from .pptx_export import export_pptx
 from .zgci import ZGCI
@@ -30,22 +36,27 @@ def main():
         transcript = "\n".join(transcript_lines)
 
     # 元数据从 crawl jsonl 重新解析 (parse_meta 修过映射后拿最新结果)
-    contents, comments_raw = crawl.read_all_jsonl(rd / "crawl")
-    rec = parse_meta.pick_content_record(contents, platform)
-    if rec:
-        meta = parse_meta.parse_meta(rec, platform)
-        if not meta.get("duration_sec"):
-            meta["duration_sec"] = man["meta"].get("duration_sec")
+    if crawl is not None and (rd / "crawl").is_dir():
+        from .sources import parse_meta
+        contents, comments_raw = crawl.read_all_jsonl(rd / "crawl")
+        rec = parse_meta.pick_content_record(contents, platform)
+        if rec:
+            meta = parse_meta.parse_meta(rec, platform)
+            if not meta.get("duration_sec"):
+                meta["duration_sec"] = man["meta"].get("duration_sec")
+        else:
+            meta = man["meta"]
+        comments = parse_meta.parse_comments(comments_raw, platform)
     else:
         meta = man["meta"]
+        comments = []
     if not meta.get("duration_sec") and (rd / "audio.wav").exists():
         from .audio import probe_duration
         meta["duration_sec"] = probe_duration(rd / "audio.wav")
-    comments = parse_meta.parse_comments(comments_raw, platform)
     if not comments:
         print("(评论为空 — 可跳过采集或登录态缺评论权限)")
 
-    cover = next((rd / "crawl").rglob("cover*"), None)
+    cover = next((rd / "crawl").rglob("cover*"), None) if (rd / "crawl").is_dir() else None
     if args.reanalyze:
         print("重新运行三轮知识分析 …")
         zgci = ZGCI(ZGCI_BASE, zgci_api_key(), LLM_MODEL, ASR_MODEL)

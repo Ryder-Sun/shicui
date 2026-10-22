@@ -10,7 +10,7 @@
 
 ## 架构（数据流）
 
-links.py → crawl.py（subprocess 调 MediaCrawler）→ parse_meta.py → audio.py（ffmpeg）→ zgci.py（ASR+LLM）→ analyze.py（glm 结构化）→ render.py（单文件 report.html）+ pptx_export.py。编排：cli.py；断点：resume.py（读 manifest.json）。
+sources/links.py → sources/crawl.py（subprocess 调 MediaCrawler）→ sources/parse_meta.py → audio.py（ffmpeg）→ zgci.py（ASR+LLM）→ analyze.py（glm 结构化）→ render.py（单文件 report.html）+ pptx_export.py。编排：cli.py；断点：resume.py（读 manifest.json）。采集链已模块化到 app/sources/（含 auth/library/路由 routes_collect.py），商业构建可整体剥离。
 
 - ZGCI：`hub.zgci.org`（SSL 证书坏，代码里 verify=False / curl 用 -k），key 在 `~/.hermes/.zgci_key`
 - ASR：qwen-asr 整段直传（12 分钟实测可过）；超时/空结果自动降级 30s 分段
@@ -20,7 +20,7 @@ links.py → crawl.py（subprocess 调 MediaCrawler）→ parse_meta.py → audi
 
 1. report.html 必须单文件可离线打开，CDN 资源必须带降级
 2. manifest.json 只加字段，不删不改名（resume 兼容）
-3. MediaCrawler 目录内已有补丁（README「本地补丁」一节），改前先读
+3. MediaCrawler 目录内已有补丁（diff 备份在 docs/mediacrawler/local-patches.diff），改前先读；MediaCrawler/ 不再入库（嵌套仓库已解耦，.gitignore 忽略）
 4. 抖音登录 = cookie 注入（base_config LOGIN_TYPE="cookie" + COOKIES），别改回扫码；secrets/douyin_cookie.txt 是 600 权限隐私文件，不要提交、不要打印
 5. 用户可见文案全部中文
 

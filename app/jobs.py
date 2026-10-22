@@ -13,7 +13,6 @@ from typing import Any, Optional
 
 from .cli import PipelineCancelled, run_pipeline
 from .db import Database, now_iso
-from .library import refresh_groups
 
 
 class EventHub:
@@ -226,6 +225,7 @@ class JobManager:
                 self.db.update_library_item(
                     job["library_item_id"], analysis_status="completed", report_id=report_stub["id"]
                 )
+                from .sources.library import refresh_groups  # 采集链: 商业构建不含
                 refresh_groups(self.db)
             self._publish_from_thread({
                 "type": "job.completed",

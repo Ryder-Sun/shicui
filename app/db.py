@@ -333,7 +333,7 @@ class Database:
                     raise KeyError("报告不存在")
 
     def auto_group_reports(self) -> int:
-        from .library import CATEGORY_NAMES, classify_title
+        from .sources.titles_util import CATEGORY_NAMES, classify_title
         with self.connect() as conn:
             reports = conn.execute("SELECT id, title, category FROM reports WHERE group_id IS NULL AND deleted_at IS NULL").fetchall()
             for report in reports:

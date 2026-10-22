@@ -22,12 +22,9 @@ from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .auth import DouyinAuthManager
 from .config import OUTPUT_DIR, PROJECT_ROOT
 from .db import Database
 from .jobs import JobManager
-from .library import DouyinLibrarySync, refresh_groups
-from .links import parse_input
 from .render import render_report, REPORT_TEMPLATE, _cover_html
 from .titles import report_filename, clean_title
 from .skill_export import build_group_skill
@@ -61,10 +58,6 @@ class MoveReportsRequest(BatchDownloadRequest):
 
 db = Database()
 job_manager = JobManager(db)
-auth_manager = DouyinAuthManager()
-library_sync = DouyinLibrarySync(db)
-library_state: dict[str, Any] = {"status": "idle", "result": None, "error": None}
-library_task: Optional[asyncio.Task] = None
 
 
 def _safe_path(path: str | Path) -> Path:
@@ -83,38 +76,6 @@ def _job_public(job: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
     result = dict(job)
     result["cancel_requested"] = bool(result.get("cancel_requested"))
     return result
-
-
-async def _run_library_sync(request: LibrarySyncRequest) -> None:
-    global library_state, library_task
-    library_state = {"status": "running", "result": None, "error": None}
-    try:
-        result = await library_sync.sync(days=request.days, limit=request.limit)
-        queued = []
-        if request.auto_analyze:
-            for item in result.get("selected_items", []):
-                try:
-                    platform, _, final_url = parse_input(item["url"])
-                except ValueError:
-                    db.update_library_item(item["id"], analysis_status="invalid_url")
-                    continue
-                flags = item.get("source_flags", [])
-                source_kind = "library" if len(flags) > 1 else (flags[0] if flags else "library")
-                job = db.create_job(
-                    item["url"], final_url, platform,
-                    source_kind=source_kind,
-                    library_item_id=item["id"],
-                )
-                db.update_library_item(item["id"], selected=1, analysis_status="queued")
-                await job_manager.enqueue(job["id"])
-                queued.append(job["id"])
-        result["queued_job_ids"] = queued
-        refresh_groups(db)
-        library_state = {"status": result.get("status", "success"), "result": result, "error": None}
-    except Exception as exc:
-        library_state = {"status": "error", "result": None, "error": str(exc)}
-    finally:
-        library_task = None
 
 
 def _index_existing_reports() -> None:
@@ -173,6 +134,12 @@ app.add_middleware(
 
 app.mount("/assets", StaticFiles(directory=PROJECT_ROOT / "web", check_dir=False), name="assets")
 
+# 采集路由（抖音登录/素材库同步）: 个人版加载，商业构建不含 app/sources 时跳过
+with contextlib.suppress(ImportError):
+    from .routes_collect import register_collect_routes
+
+    register_collect_routes(app, db, job_manager)
+
 
 @app.get("/", include_in_schema=False)
 async def frontend() -> FileResponse:
@@ -182,29 +149,6 @@ async def frontend() -> FileResponse:
 @app.get("/api/v1/health")
 async def health() -> dict[str, Any]:
     return {"status": "ok", "service": "media-video-analyzer", "worker": any(not task.done() for task in job_manager.worker_tasks)}
-
-
-@app.post("/api/v1/auth/douyin/start")
-async def start_douyin_login() -> dict[str, Any]:
-    return await auth_manager.start()
-
-
-@app.get("/api/v1/auth/douyin/status")
-async def douyin_login_status() -> dict[str, Any]:
-    return auth_manager.public_status()
-
-
-@app.get("/api/v1/auth/douyin/qr")
-async def douyin_login_qr() -> Response:
-    data = await auth_manager.qr_bytes()
-    if not data:
-        raise HTTPException(status_code=404, detail="二维码尚未生成")
-    return Response(content=data, media_type="image/png", headers={"Cache-Control": "no-store"})
-
-
-@app.post("/api/v1/auth/douyin/logout")
-async def logout_douyin() -> dict[str, Any]:
-    return await auth_manager.logout()
 
 
 def _input_lines(request: JobCreateRequest) -> list[str]:
@@ -220,6 +164,10 @@ async def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
     values = _input_lines(request)
     if not values:
         raise HTTPException(status_code=422, detail="至少提供一个视频链接")
+    try:
+        from .sources import parse_input  # 采集链: 商业构建不含
+    except ImportError:
+        raise HTTPException(status_code=501, detail="本版本不含平台采集功能，请使用本地上传") from None
     accepted, rejected = [], []
     for value in values:
         try:
@@ -689,25 +637,6 @@ async def download_artifact(report_id: str, artifact_name: str) -> FileResponse:
     # Media elements must receive the artifact inline; attachment disposition
     # makes Chromium treat the source as a download and leaves a black player.
     return FileResponse(candidate, headers={"Content-Disposition": "inline"})
-
-
-@app.post("/api/v1/library/sync", status_code=202)
-async def start_library_sync(request: LibrarySyncRequest) -> dict[str, Any]:
-    global library_task
-    if library_task and not library_task.done():
-        raise HTTPException(status_code=409, detail="素材同步正在进行")
-    library_task = asyncio.create_task(_run_library_sync(request), name="douyin-library-sync")
-    return {"status": "queued", "days": request.days, "limit": request.limit, "auto_analyze": request.auto_analyze}
-
-
-@app.get("/api/v1/library/sync/status")
-async def get_library_sync_status() -> dict[str, Any]:
-    return library_state
-
-
-@app.get("/api/v1/library/items")
-async def list_library_items(category: Optional[str] = None, limit: int = Query(default=200, ge=1, le=500)) -> dict[str, Any]:
-    return {"items": db.list_library_items(category=category, limit=limit)}
 
 
 @app.get("/api/v1/groups")

@@ -11,7 +11,13 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import analyze as analyze_mod
-from . import crawl, links, parse_meta, render
+from . import render
+
+try:  # 采集链: 商业构建不含 app/sources，链接入口随之不可用
+    from .sources import links, crawl, parse_meta
+    _COLLECT_AVAILABLE = True
+except ImportError:
+    _COLLECT_AVAILABLE = False
 from .audio import extract_audio, probe_duration
 from .config import ASR_MODEL, LLM_MODEL, OUTPUT_DIR, PLATFORM_LABEL, ZGCI_BASE, zgci_api_key
 from .zgci import ZGCI
@@ -67,6 +73,9 @@ def run_pipeline(
     text = (source_text or "").strip()
     if not text:
         raise ValueError("输入内容为空")
+
+    if not _COLLECT_AVAILABLE:
+        raise RuntimeError("本版本不含平台采集功能，请使用本地上传")
 
     check_cancel()
     emit(1, "parse", f"解析输入: {text[:80]}{'…' if len(text) > 80 else ''}", 3)
