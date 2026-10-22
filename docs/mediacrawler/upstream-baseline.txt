@@ -1,0 +1,1 @@
+83c638b9d1b4daf72cc9824773a2b5687c120a52 docs: README 新增 OpenLux 赞助商，西语版补上 Atlas Cloud

@@ -1,0 +1,99 @@
+diff --git a/config/base_config.py b/config/base_config.py
+index cf6823c..6bd1f37 100644
+--- a/config/base_config.py
++++ b/config/base_config.py
+@@ -25,8 +25,8 @@ PLATFORM = "xhs"  # Platform, xhs | dy | ks | bili | wb | tieba | zhihu
+ XHS_INTERNATIONAL = False
+ 
+ KEYWORDS = "编程副业,编程兼职"  # Keyword search configuration, separated by English commas
+-LOGIN_TYPE = "qrcode"  # qrcode or phone or cookie
+-COOKIES = ""
++LOGIN_TYPE = "cookie"  # qrcode or phone or cookie
++COOKIES = ""  # 登录态由主应用从本机 secrets 文件注入
+ CRAWLER_TYPE = (
+     "search"  # Crawling type, search (keyword search) | detail (post details) | creator (creator homepage data)
+ )
+@@ -56,7 +56,7 @@ SAVE_LOGIN_STATE = True
+ # 是否启用 CDP 模式 - 使用用户本地的 Chrome/Edge 浏览器进行爬取，具有更好的反检测能力
+ # 开启后，会自动检测并启动用户的 Chrome/Edge 浏览器，通过 CDP 协议进行控制
+ # 该方式使用真实浏览器环境，包括用户的扩展、Cookie 和设置，大幅降低被风控检测的风险
+-ENABLE_CDP_MODE = True
++ENABLE_CDP_MODE = False
+ 
+ # CDP 调试端口，用于与浏览器通信
+ # 如果端口被占用，系统会自动尝试下一个可用端口
+@@ -73,7 +73,7 @@ CUSTOM_BROWSER_PATH = ""
+ CDP_HEADLESS = False
+ 
+ # 浏览器启动超时时间（秒）
+-BROWSER_LAUNCH_TIMEOUT = 60
++BROWSER_LAUNCH_TIMEOUT = 180
+ 
+ # 是否连接用户已打开的浏览器，而不是启动新的浏览器
+ # 开启后，程序会连接一个已经启用了远程调试的浏览器
+diff --git a/media_platform/bilibili/core.py b/media_platform/bilibili/core.py
+index b34cfde..3b956a8 100644
+--- a/media_platform/bilibili/core.py
++++ b/media_platform/bilibili/core.py
+@@ -97,7 +97,7 @@ class BilibiliCrawler(AbstractCrawler):
+                 await self.browser_context.add_init_script(path="libs/stealth.min.js")
+ 
+             self.context_page = await self.browser_context.new_page()
+-            await self.context_page.goto(self.index_url)
++            await self.context_page.goto(self.index_url, wait_until="domcontentloaded", timeout=60000)
+ 
+             # Create a client to interact with the xiaohongshu website.
+             self.bili_client = await self.create_bilibili_client(httpx_proxy_format)
+diff --git a/media_platform/douyin/core.py b/media_platform/douyin/core.py
+index 10380a6..570f240 100644
+--- a/media_platform/douyin/core.py
++++ b/media_platform/douyin/core.py
+@@ -98,7 +98,7 @@ class DouYinCrawler(AbstractCrawler):
+                 await self.browser_context.add_init_script(path="libs/stealth.min.js")
+ 
+             self.context_page = await self.browser_context.new_page()
+-            await self.context_page.goto(self.index_url)
++            await self.context_page.goto(self.index_url, wait_until="domcontentloaded", timeout=60000)
+ 
+             self.dy_client = await self.create_douyin_client(httpx_proxy_format)
+             if not await self.dy_client.pong(browser_context=self.browser_context):
+diff --git a/media_platform/douyin/login.py b/media_platform/douyin/login.py
+index 4b76d11..3ac63b5 100644
+--- a/media_platform/douyin/login.py
++++ b/media_platform/douyin/login.py
+@@ -56,8 +56,9 @@ class DouYinLogin(AbstractLogin):
+             The verification accuracy of the slider verification is not very good... If there are no special requirements, it is recommended not to use Douyin login, or use cookie login
+         """
+ 
+-        # popup login dialog
+-        await self.popup_login_dialog()
++        # popup login dialog (cookie 模式无需弹窗)
++        if config.LOGIN_TYPE != "cookie":
++            await self.popup_login_dialog()
+ 
+         # select login type
+         if config.LOGIN_TYPE == "qrcode":
+@@ -106,6 +107,10 @@ class DouYinLogin(AbstractLogin):
+         if cookie_dict.get("LOGIN_STATUS") == "1":
+             return True
+ 
++        # 已注入真实登录 cookie (sessionid/sid_tt) 即视为登录成功
++        if cookie_dict.get("sessionid") or cookie_dict.get("sid_tt"):
++            return True
++
+         return False
+ 
+     async def popup_login_dialog(self):
+diff --git a/media_platform/xhs/core.py b/media_platform/xhs/core.py
+index 8110907..907d805 100644
+--- a/media_platform/xhs/core.py
++++ b/media_platform/xhs/core.py
+@@ -101,7 +101,7 @@ class XiaoHongShuCrawler(AbstractCrawler):
+                 await self.browser_context.add_init_script(path="libs/stealth.min.js")
+ 
+             self.context_page = await self.browser_context.new_page()
+-            await self.context_page.goto(self.index_url)
++            await self.context_page.goto(self.index_url, wait_until="domcontentloaded", timeout=60000)
+ 
+             # Create a client to interact with the Xiaohongshu website.
+             self.xhs_client = await self.create_xhs_client(httpx_proxy_format)
