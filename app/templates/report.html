@@ -55,8 +55,155 @@ body.embedded{background:transparent;overflow:hidden}
 .report-header h1{max-width:none;font-size:30px}
 .report-layout{min-height:0;padding-bottom:150px}
 .content-scroll,.transcript{height:auto;max-height:none;overflow:visible}
-.mindmap-svg{min-width:0;width:100%;height:auto}
-.report-tabs{position:relative;padding-right:150px}.report-tab-tools{position:absolute;right:0;top:0;display:flex;align-items:center;gap:12px}.report-export{color:var(--muted);font-size:12px;line-height:1;padding:3px 0}.report-export:hover{color:var(--accent);text-decoration:none}.source-panel{position:sticky;top:16px;align-self:start;height:calc(100vh - 170px)}.source-panel .video-card{height:100%}.source-panel .video-preview{height:100%}.source-panel .source-video{max-height:calc(100vh - 210px)}@media(max-width:700px){.report-tabs{padding-right:0}.report-tab-tools{position:static;margin-left:auto}.source-panel{position:static;height:auto}.source-panel .video-card{height:auto}.timeline-dock{padding-left:12px;padding-right:12px}}</style></head>
+.mindmap-shell{overflow:auto;cursor:grab;overscroll-behavior:contain}
+.mindmap-shell.is-dragging{cursor:grabbing;user-select:none}
+.mindmap-shell.is-dragging *{cursor:grabbing!important}
+.mindmap-svg{min-width:max(760px,100%);width:100%;height:auto}
+.report-tabs{position:relative;padding-right:150px}.report-tab-tools{position:absolute;right:0;top:0;display:flex;align-items:center;gap:12px}.report-export{color:var(--muted);font-size:12px;line-height:1;padding:3px 0}.report-export:hover{color:var(--accent);text-decoration:none}.source-panel{position:sticky;top:16px;align-self:start;height:calc(100vh - 170px)}.source-panel .video-card{height:100%}.source-panel .video-preview{height:100%}.source-panel .source-video{max-height:calc(100vh - 210px)}@media(max-width:700px){.report-tabs{padding-right:0}.report-tab-tools{position:static;margin-left:auto}.source-panel{position:static;height:auto}.source-panel .video-card{height:auto}.timeline-dock{padding-left:12px;padding-right:12px}}
+/* ============================================================
+   Neo-Brutalism 主题覆盖层（视萃商业化 2026-11）
+   设计原则：硬描边 + 硬投影 + 位移，不靠色相堆叠。
+   报告正文保持高信息密度：只换视觉语言，不动内容结构。
+   色板：墨黑 #14110F / 米白 #F4F1E8 / 朱砂 #D9452B / 荧光黄仅额度
+   ============================================================ */
+:root{
+  --bg:#F4F1E8; --paper:#FDFBF6; --panel:#FFFFFF; --sunk:#EAE5DA;
+  --ink:#14110F; --text:#2A2621; --muted:#6E675E; --faint:#9A9388; --line:#14110F;
+  --accent:#D9452B; --success:#1E7A4C; --warning:#C8941A;
+  --shadow-hard:4px 4px 0 var(--ink);
+  --shadow-hard-sm:2px 2px 0 var(--ink);
+  --mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
+  --ease-hard:cubic-bezier(.2,.8,.2,1);
+}
+*{box-shadow:none}
+html,body{background:var(--bg)}
+body{color:var(--text);font-family:-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
+a{color:var(--accent)}
+a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+
+/* 外壳：硬描边框，去掉圆角和柔光 */
+.shell{max-width:1600px;margin:0 auto;padding:22px 24px 28px}
+.report-frame{
+  border:3px solid var(--ink);border-radius:0;background:var(--paper);
+  box-shadow:var(--shadow-hard);padding:22px 26px;min-height:calc(100vh - 50px);
+}
+
+/* 标题区：墨黑硬直线分隔，标题加墨感 */
+.report-header{display:block;border-bottom:3px solid var(--ink);padding:2px 0 20px;margin-bottom:0}
+.report-header h1{
+  max-width:none;color:var(--ink);font-size:clamp(28px,3.2vw,42px);font-weight:800;
+  letter-spacing:-.02em;line-height:1.2;-webkit-text-stroke:.5px currentColor;margin:0 0 14px;
+}
+.header-meta{gap:8px}
+.header-meta span{
+  white-space:nowrap;border:2px solid var(--ink);background:var(--surface,var(--paper));
+  padding:3px 9px;font-family:var(--mono);font-size:11px;font-weight:700;color:var(--ink);
+}
+.header-meta span:first-child{border-left:5px solid var(--accent)}
+.header-tools{display:none}
+
+/* 章节导航：硬边标签 */
+.chapter-nav{gap:10px;padding:16px 0;border-bottom:2px solid var(--ink);flex-wrap:wrap}
+.chapter-nav a{
+  border:2px solid var(--ink);background:var(--paper);padding:5px 12px;
+  font-size:12px;font-weight:700;color:var(--ink);box-shadow:var(--shadow-hard-sm);
+  transition:transform .12s var(--ease-hard),box-shadow .12s var(--ease-hard);
+}
+.chapter-nav a:hover{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink);text-decoration:none}
+.chapter-nav a:first-child{background:var(--ink);color:var(--paper)}
+
+/* 主体两栏：左视频硬框，右内容 */
+.report-layout{grid-template-columns:minmax(280px,32%) minmax(0,1fr);gap:28px;padding:22px 0 220px}
+.video-card{border:3px solid var(--ink);border-radius:0;background:var(--panel);box-shadow:var(--shadow-hard);padding:0;overflow:hidden}
+.video-preview,.video-stage{border-radius:0;background:#111}
+.source-panel .video-card{position:sticky;top:18px}
+
+/* 标签页：下边框硬切换 */
+.report-tabs{border-bottom:3px solid var(--ink);gap:24px;margin-bottom:22px}
+.report-tab{border-radius:0;color:var(--muted);font-weight:700;font-size:14px}
+.report-tab[aria-selected="true"]{border-bottom:4px solid var(--accent);color:var(--ink)}
+
+/* 区块：硬分隔线，小标题带朱砂方块 */
+section{border-bottom:2px solid var(--ink)}
+.section-head h2{color:var(--ink);font-weight:800;-webkit-text-stroke:.3px currentColor}
+.section-head h2::before{
+  content:"";display:inline-block;width:11px;height:11px;background:var(--accent);
+  border:2px solid var(--ink);margin-right:9px;vertical-align:baseline;
+}
+h2{color:var(--ink);font-weight:800}
+h3{color:var(--ink);font-weight:700}
+
+/* 概览卡片：硬投影，去圆角 */
+.summary-block,.summary-insights,.structured-summary>div,.transcript-wrap{
+  border:2px solid var(--ink);border-radius:0;box-shadow:var(--shadow-hard-sm);
+}
+.summary-block{background:var(--panel);padding:18px 20px}
+.summary-block p{font-size:17px;line-height:1.8}
+.summary-insights{background:var(--sunk);border-left:5px solid var(--accent);padding:16px 18px}
+.tags .tag{border:2px solid var(--ink);border-radius:0;background:var(--paper);font-family:var(--mono);font-weight:700}
+.tags .tag:hover{background:var(--accent);color:var(--paper)}
+
+/* 时间轴：硬节点 */
+.timeline-dock{
+  border-top:3px solid var(--ink);background:var(--paper);backdrop-filter:none;
+  padding:12px max(24px,4vw) 8px;
+}
+.timeline-item{border-top:3px solid var(--line)}
+.timeline-item:first-child{border-top-color:var(--accent)}
+.timeline-item::before{width:11px;height:11px;border:2px solid var(--ink);border-radius:0;top:-7px;background:var(--accent)}
+.timeline-range,.time,.ts{font-family:var(--mono);font-weight:700;color:var(--accent)}
+
+/* 观点行：硬分隔 + 序号感 */
+.claim-row{border-top:2px solid var(--ink)}
+.claim-proof{border-left:3px solid var(--accent);background:var(--sunk);padding:8px 12px}
+
+/* 思维导图：硬节点 */
+.mm-node rect{stroke:var(--ink);stroke-width:2;fill:var(--panel);rx:0}
+.mm-node.branch rect{fill:var(--sunk)}
+.mm-node.root rect{fill:var(--accent);stroke:var(--ink)}
+.mm-edge{stroke:var(--ink);stroke-width:2}
+
+/* 转写：时间戳硬标签 */
+.transcript p{border-left:0;padding:6px 0}
+.transcript .ts{
+  background:var(--ink);color:var(--paper);padding:1px 6px;margin-right:10px;
+  font-family:var(--mono);font-size:11px;font-weight:700;
+}
+.transcript p:target,.transcript p.is-active{background:var(--sunk);border-left:4px solid var(--accent);padding:8px 12px}
+
+/* 导出菜单：硬投影 */
+.report-export-options{border:2px solid var(--ink);border-radius:0;box-shadow:var(--shadow-hard);background:var(--panel)}
+.report-export-options a{border-bottom:1px solid var(--sunk)}
+
+/* 页脚 */
+footer{border-top:2px solid var(--ink);padding-top:14px;color:var(--muted);font-family:var(--mono);font-size:11px}
+
+/* 内嵌模式：去掉外层壳，内容区保留硬边语言 */
+body.embedded .shell{padding:0}
+body.embedded .report-frame{border:0;box-shadow:none;padding:18px 0}
+body.embedded .report-header{border-bottom:3px solid var(--ink)}
+body.embedded .report-layout{padding:18px 0 220px}
+
+/* 响应式 */
+@media(max-width:900px){.report-layout{grid-template-columns:minmax(240px,30%) minmax(0,1fr);gap:20px}}
+@media(max-width:700px){
+  .shell{padding:10px}.report-frame{padding:16px;border-width:2px;box-shadow:3px 3px 0 var(--ink)}
+  .report-layout{grid-template-columns:1fr;gap:18px}
+  .report-header h1{font-size:26px}
+  .chapter-nav a{padding:4px 9px;font-size:11px}
+  .header-meta span{font-size:10px;padding:2px 7px}
+  .timeline-dock{padding:10px 12px}
+}
+@media print{
+  body{background:#fff}
+  .report-frame{border:2px solid #000;box-shadow:none;padding:0}
+  .summary-block,.summary-insights,.structured-summary>div,.transcript-wrap{box-shadow:none;border:1px solid #000}
+  .timeline-dock{position:static;border-top:2px solid #000}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+</style></head>
 <body><a class="skip-link" href="#main">跳转到报告正文</a><div class="shell"><div class="report-frame">
 <header class="report-header"><div><div class="brand-line" aria-hidden="true" hidden><span class="brand">视萃</span><span class="report-kicker">视频分析报告</span></div><h1>__TITLE__</h1>__SOURCE_TITLE__<div class="header-meta"><span>__AUTHOR__</span><span>__PLATFORM__</span><span>__DATE__</span><span>__DURATION__</span></div></div><div class="header-tools"><div class="header-tool"><div><strong>原视频</strong><small>来源与播放入口</small></div><span class="arrow">↗</span></div><div class="header-tool"><div><strong>离线报告</strong><small>可打印、可回查原文</small></div><button type="button" onclick="window.print()" aria-label="打印报告">打印</button></div></div></header>
 <style>
@@ -69,7 +216,28 @@ body.embedded{background:transparent;overflow:hidden}
 <main id="main"><div class="report-layout"><aside class="source-panel"><div class="video-card"><div class="video-preview">__VIDEO__</div></div><p class="video-seek-status" role="status" aria-live="polite"></p></aside><div class="content-panel"><div class="report-tabs" role="tablist" aria-label="报告内容"><div class="report-tab-tools">__REPORT_EXPORTS__</div><button class="report-tab" role="tab" aria-selected="true" aria-controls="tab-overview" data-tab="tab-overview">视频概览</button><button class="report-tab" role="tab" aria-selected="false" aria-controls="tab-mindmap" data-tab="tab-mindmap">思维导图</button><button class="report-tab" role="tab" aria-selected="false" aria-controls="tab-points" data-tab="tab-points">核心观点</button><button class="report-tab" role="tab" aria-selected="false" aria-controls="tab-transcript" data-tab="tab-transcript">视频原文</button></div><div class="content-scroll"><div id="tab-overview" class="tab-panel" role="tabpanel">__SUMMARY_SECTION____STRUCTURED_SECTION__</div><div id="tab-mindmap" class="tab-panel" role="tabpanel" hidden>__MINDMAP_SECTION__</div><div id="tab-points" class="tab-panel" role="tabpanel" hidden>__POINTS_SECTION__</div><div id="tab-transcript" class="tab-panel" role="tabpanel" hidden>__TRANSCRIPT_SECTION__</div></div></div></div><div class="timeline-dock">__TIMELINE_SECTION__</div></main>
 </div></div>
 <script>
-(function(){const transcript=document.querySelector('.transcript'),details=document.querySelector('.transcript-wrap'),search=document.querySelector('#transcript-search');document.querySelectorAll('.video-stage').forEach(stage=>{const video=stage.querySelector('video');if(!video)return;video.addEventListener('loadeddata',()=>stage.classList.add('is-ready'),{once:true});video.addEventListener('error',()=>stage.classList.add('is-failed'),{once:true});});function filterTranscript(){if(!search||!transcript)return;const term=search.value.trim();let count=0;transcript.querySelectorAll('p').forEach(p=>{const visible=!term||p.textContent.includes(term);p.hidden=!visible;if(visible)count++;});const status=document.querySelector('.search-status');if(status)status.textContent=term?(count?'找到 '+count+' 段':'未找到相关原文'):'';}function reveal(hash){if(!transcript||!(hash.startsWith('#ts-')||hash.startsWith('#source-')||hash==='#transcript'))return;if(details)details.open=true;document.querySelector('[data-tab="tab-transcript"]')?.click();const target=document.getElementById(hash.slice(1));if(target){if(search){search.value='';filterTranscript();}document.querySelectorAll('.transcript p.is-active').forEach(p=>p.classList.remove('is-active'));target.classList.add('is-active');target.focus({preventScroll:true});target.scrollIntoView({block:'center',behavior:'smooth'});}}document.querySelectorAll('a[href^="#ts-"],a[href^="#source-"],a[href="#transcript"]').forEach(a=>a.addEventListener('click',function(event){event.preventDefault();try{history.replaceState(null,'',this.getAttribute('href'));}catch (_) { }reveal(this.getAttribute('href'));}));document.querySelectorAll('a[href="#transcript"]').forEach(a=>a.addEventListener('click',()=>{if(details)details.open=true;}));if(search)search.addEventListener('input',filterTranscript);window.addEventListener('hashchange',()=>reveal(location.hash));window.addEventListener('beforeprint',()=>{document.querySelectorAll('details').forEach(el=>{el.dataset.printOpen=el.open;el.open=true;});});window.addEventListener('afterprint',()=>{document.querySelectorAll('details').forEach(el=>{el.open=el.dataset.printOpen==='true';});});document.querySelectorAll(".timeline-scroll").forEach(button=>button.addEventListener("click",()=>{const timeline=button.closest(".timeline-wrap")?.querySelector(".timeline");if(timeline)timeline.scrollBy({left:(button.dataset.direction==="left"?-1:1)*Math.max(240,timeline.clientWidth*.7),behavior:"smooth"});}));document.querySelectorAll(".report-tab").forEach(tab=>tab.addEventListener("click",()=>{document.querySelectorAll(".report-tab").forEach(item=>item.setAttribute("aria-selected",String(item===tab)));document.querySelectorAll(".tab-panel").forEach(panel=>panel.hidden=panel.id!==tab.dataset.tab);}));reveal(location.hash);const video=document.querySelector('.source-video'),seekStatus=document.querySelector('.video-seek-status'),videoStage=document.querySelector('.video-stage');let pendingSeek=null;function showVideo(){if(videoStage)videoStage.scrollIntoView({block:'center',behavior:'smooth'});}function seekVideo(){if(!video||pendingSeek===null)return;try{if(Number.isFinite(video.duration)&&pendingSeek>video.duration)throw new Error();video.currentTime=pendingSeek;if(seekStatus)seekStatus.textContent='已定位到 '+Math.floor(pendingSeek/60)+':'+String(pendingSeek%60).padStart(2,'0');pendingSeek=null;}catch(_){if(seekStatus)seekStatus.textContent='视频暂时无法定位，请通过原文回查';}}if(video){video.addEventListener('loadedmetadata',seekVideo);video.addEventListener('error',()=>{if(pendingSeek!==null&&seekStatus)seekStatus.textContent='视频暂时无法播放，请通过原文回查';pendingSeek=null;});}document.querySelectorAll('[data-seek]').forEach(button=>button.addEventListener('click',()=>{if(!video||!video.getAttribute('src')||video.error){if(seekStatus)seekStatus.textContent='视频暂时无法播放，请通过原文回查';return;}pendingSeek=Number(button.dataset.seek);showVideo();if(video.readyState>=1)seekVideo();else{if(seekStatus)seekStatus.textContent='正在载入视频以定位';video.load();}}));})();
+(function(){const transcript=document.querySelector('.transcript'),details=document.querySelector('.transcript-wrap'),search=document.querySelector('#transcript-search');document.querySelectorAll('.video-stage').forEach(stage=>{const video=stage.querySelector('video');if(!video)return;video.addEventListener('loadeddata',()=>stage.classList.add('is-ready'),{once:true});video.addEventListener('loadedmetadata',()=>stage.classList.add('is-ready'),{once:true});video.addEventListener('error',()=>stage.classList.add('is-failed'),{once:true});});function filterTranscript(){if(!search||!transcript)return;const term=search.value.trim();let count=0;transcript.querySelectorAll('p').forEach(p=>{const visible=!term||p.textContent.includes(term);p.hidden=!visible;if(visible)count++;});const status=document.querySelector('.search-status');if(status)status.textContent=term?(count?'找到 '+count+' 段':'未找到相关原文'):'';}function reveal(hash){if(!transcript||!(hash.startsWith('#ts-')||hash.startsWith('#source-')||hash==='#transcript'))return;if(details)details.open=true;document.querySelector('[data-tab="tab-transcript"]')?.click();const target=document.getElementById(hash.slice(1));if(target){if(search){search.value='';filterTranscript();}document.querySelectorAll('.transcript p.is-active').forEach(p=>p.classList.remove('is-active'));target.classList.add('is-active');target.focus({preventScroll:true});target.scrollIntoView({block:'center',behavior:'smooth'});}}document.querySelectorAll('a[href^="#ts-"],a[href^="#source-"],a[href="#transcript"]').forEach(a=>a.addEventListener('click',function(event){event.preventDefault();try{history.replaceState(null,'',this.getAttribute('href'));}catch (_) { }reveal(this.getAttribute('href'));}));document.querySelectorAll('a[href="#transcript"]').forEach(a=>a.addEventListener('click',()=>{if(details)details.open=true;}));if(search)search.addEventListener('input',filterTranscript);window.addEventListener('hashchange',()=>reveal(location.hash));window.addEventListener('beforeprint',()=>{document.querySelectorAll('details').forEach(el=>{el.dataset.printOpen=el.open;el.open=true;});});window.addEventListener('afterprint',()=>{document.querySelectorAll('details').forEach(el=>{el.open=el.dataset.printOpen==='true';});});document.querySelectorAll(".timeline-scroll").forEach(button=>button.addEventListener("click",()=>{const timeline=button.closest(".timeline-wrap")?.querySelector(".timeline");if(timeline)timeline.scrollBy({left:(button.dataset.direction==="left"?-1:1)*Math.max(240,timeline.clientWidth*.7),behavior:"smooth"});}));document.querySelectorAll(".report-tab").forEach(tab=>tab.addEventListener("click",()=>{document.querySelectorAll(".report-tab").forEach(item=>item.setAttribute("aria-selected",String(item===tab)));document.querySelectorAll(".tab-panel").forEach(panel=>panel.hidden=panel.id!==tab.dataset.tab);}));reveal(location.hash);const video=document.querySelector('.source-video'),seekStatus=document.querySelector('.video-seek-status'),videoStage=document.querySelector('.video-stage');let pendingSeek=null;function showVideo(){if(videoStage)videoStage.scrollIntoView({block:'center',behavior:'smooth'});}function seekVideo(){if(!video||pendingSeek===null)return;try{if(Number.isFinite(video.duration)&&pendingSeek>video.duration)throw new Error();video.currentTime=pendingSeek;if(seekStatus)seekStatus.textContent='已定位到 '+Math.floor(pendingSeek/60)+':'+String(pendingSeek%60).padStart(2,'0');pendingSeek=null;}catch(_){if(seekStatus)seekStatus.textContent='视频暂时无法定位，请通过原文回查';}}if(video){video.addEventListener('loadedmetadata',seekVideo);video.addEventListener('error',()=>{if(pendingSeek!==null&&seekStatus)seekStatus.textContent='视频暂时无法播放，请通过原文回查';pendingSeek=null;});}document.querySelectorAll('[data-seek]').forEach(button=>button.addEventListener('click',()=>{if(!video||!video.getAttribute('src')||video.error){if(seekStatus)seekStatus.textContent='视频暂时无法播放，请通过原文回查';return;}pendingSeek=Number(button.dataset.seek);showVideo();if(video.readyState>=1)seekVideo();else{if(seekStatus)seekStatus.textContent='正在载入视频以定位';video.load();}}));})();
+
+document.querySelectorAll('.mindmap-shell').forEach(shell=>{
+  let dragging=false,startX=0,startY=0,originLeft=0,originTop=0;
+  shell.addEventListener('pointerdown',event=>{
+    if(event.button!==0)return;
+    dragging=true;startX=event.clientX;startY=event.clientY;
+    originLeft=shell.scrollLeft;originTop=shell.scrollTop;
+    shell.classList.add('is-dragging');
+    try{shell.setPointerCapture(event.pointerId);}catch(_){}
+    event.preventDefault();
+  });
+  shell.addEventListener('pointermove',event=>{
+    if(!dragging)return;
+    shell.scrollLeft=originLeft-(event.clientX-startX);
+    shell.scrollTop=originTop-(event.clientY-startY);
+  });
+  const stop=()=>{dragging=false;shell.classList.remove('is-dragging');};
+  shell.addEventListener('pointerup',stop);
+  shell.addEventListener('pointercancel',stop);
+  shell.addEventListener('lostpointercapture',stop);
+});
 
 if(window.parent!==window){
   let lastHeight=0;

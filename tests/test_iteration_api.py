@@ -10,7 +10,8 @@ from app.db import Database
 def test_analysis_goal_is_validated_and_saved_for_each_job(monkeypatch, tmp_path):
     db = Database(tmp_path / 'jobs.sqlite3')
     monkeypatch.setattr(server, 'db', db)
-    monkeypatch.setattr(server, 'parse_input', lambda value: ('douyin', value, value))
+    from app import sources
+    monkeypatch.setattr(sources, 'parse_input', lambda value: ('douyin', value, value))
     queued = []
 
     async def enqueue(job_id):

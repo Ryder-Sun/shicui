@@ -5,14 +5,34 @@ import shutil
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-MEDIACRAWLER_DIR = PROJECT_ROOT / "MediaCrawler"
-VENV_PYTHON = MEDIACRAWLER_DIR / ".venv" / "bin" / "python"
 OUTPUT_DIR = PROJECT_ROOT / "output"
 SECRETS_DIR = PROJECT_ROOT / "secrets"
 DOUYIN_COOKIE_PATH = SECRETS_DIR / "douyin_cookie.txt"
 AUTH_RUNTIME_DIR = OUTPUT_DIR / ".auth"
 DATABASE_PATH = OUTPUT_DIR / "mva.sqlite3"
-DOUYIN_BROWSER_DIR = MEDIACRAWLER_DIR / "browser_data" / "dy_user_data_dir"
+
+# 账号连接：每个平台一份独立的浏览器 profile 与 cookie 文件，避免串号。
+# 重构后浏览器 profile 一律放在本项目 output/.auth 下，不再依赖已删除的
+# yt-dlp 用的 Netscape cookie 统一放 secrets/。
+COOKIE_PATHS = {
+    "douyin": DOUYIN_COOKIE_PATH,
+    "bilibili": SECRETS_DIR / "bilibili_cookie.txt",
+    "xhs": SECRETS_DIR / "xhs_cookie.txt",
+    "youtube": SECRETS_DIR / "youtube_cookie.txt",
+}
+YTDLP_COOKIE_PATHS = {
+    "douyin": SECRETS_DIR / "douyin_cookies_netscape.txt",
+    "bilibili": SECRETS_DIR / "bilibili_cookies_netscape.txt",
+    "xhs": SECRETS_DIR / "xhs_cookies_netscape.txt",
+    "youtube": SECRETS_DIR / "youtube_cookies_netscape.txt",
+}
+BROWSER_PROFILE_DIRS = {
+    platform: AUTH_RUNTIME_DIR / "profiles" / platform for platform in
+    ("douyin", "bilibili", "xhs", "youtube")
+}
+DOUYIN_BROWSER_DIR = BROWSER_PROFILE_DIRS["douyin"]  # 兼容旧引用
+AUTH_PLATFORMS = ("douyin", "bilibili", "xhs", "youtube")
+YTDLP_PLATFORMS = AUTH_PLATFORMS
 
 # ZGCI Hub
 ZGCI_BASE = os.environ.get("MVA_ZGCI_BASE", "https://hub.zgci.org")
@@ -25,15 +45,13 @@ ASR_CHUNK_SEC = 30          # qwen-asr ~30s/2048token 上限，保守切段
 ASR_CHUNK_RETRY = 3
 ASR_MIN_CHARS_PER_SEC = 1.0  # 中文口播约 2~4 字/秒，低于 1.0 字/秒视为转写可疑
 
-# 平台代号（MediaCrawler CLI）
-PLATFORM_CODE = {"douyin": "dy", "bilibili": "bili", "xhs": "xhs"}
-
-PLATFORM_LABEL = {"douyin": "抖音", "bilibili": "B站", "xhs": "小红书"}
+PLATFORM_LABEL = {"douyin": "抖音", "bilibili": "B站", "xhs": "小红书", "youtube": "YouTube"}
 
 PLATFORM_COLOR = {
     "douyin": "#FE2C55",
     "bilibili": "#00AEEC",
     "xhs": "#FF2442",
+    "youtube": "#D94336",
 }
 
 
@@ -46,10 +64,53 @@ def zgci_api_key() -> str:
 
 def douyin_cookie() -> str:
     """Read the local Douyin cookie without ever exposing it in logs or API data."""
+    return platform_cookie("douyin")
+
+
+# Playwright 的 add_cookies 需要显式 domain；只注入本站域，不跨站携带。
+COOKIE_DOMAINS = {
+    "douyin": ".douyin.com",
+    "bilibili": ".bilibili.com",
+    "xhs": ".xiaohongshu.com",
+    "youtube": ".youtube.com",
+}
+
+
+def platform_cookie(platform: str) -> str:
+    """读取本机保存的登录 Cookie（name=value; ...）。绝不写入日志或 API 响应。"""
+    path = COOKIE_PATHS.get(platform)
+    if path is None:
+        return ""
     try:
-        return DOUYIN_COOKIE_PATH.read_text(encoding="utf-8").strip()
+        return path.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
         return ""
+
+
+def platform_cookie_exists(platform: str) -> bool:
+    return bool(platform_cookie(platform))
+
+
+def cookie_pairs(platform: str) -> list[dict[str, str]]:
+    """把本机 Cookie 文本还原成 Playwright 可注入的 cookie 字典列表。"""
+    domain = COOKIE_DOMAINS.get(platform)
+    if not domain:
+        return []
+    pairs: list[dict[str, str]] = []
+    for part in platform_cookie(platform).split(";"):
+        if "=" not in part:
+            continue
+        name, value = part.strip().split("=", 1)
+        if name and value:
+            pairs.append({"name": name, "value": value, "domain": domain, "path": "/"})
+    return pairs
+
+
+def write_private_cookie(path, text: str) -> None:
+    """以 600 权限写入登录态文件，父目录 700。"""
+    ensure_private_cookie_path()
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o600)
 
 
 def ensure_private_cookie_path() -> None:
@@ -67,3 +128,38 @@ def ffmpeg_path() -> str:
 
 def ffprobe_path() -> str:
     return shutil.which("ffprobe") or "/opt/homebrew/bin/ffprobe"
+
+
+# ---------------------------------------------------------------- 额度计费
+# 1 元 = 10 点。价格常量按真实用量校准（见 docs/design 压测记录）。
+# LLM: glm 按 total_tokens 计费；ASR: qwen-asr 不返回 usage，按音频秒数计费。
+CREDITS_PER_1K_TOKENS = 0.5      # 每 1000 token = 0.5 点（=0.05 元）
+CREDITS_PER_ASR_MINUTE = 1.0     # 每 60 秒音频 = 1 点（=0.1 元）
+FREE_TRIAL_CREDITS = 100         # 首次启动赠送的试用额度
+CREDIT_FREEZE_CAP = 80           # 提交时冻结上限（预估），完成后按实结算多退少补
+
+
+def credits_for_tokens(total_tokens: int) -> float:
+    """LLM token 消耗折算点数。"""
+    return round(max(0, int(total_tokens or 0)) / 1000 * CREDITS_PER_1K_TOKENS, 2)
+
+
+def credits_for_audio(asr_seconds: float) -> float:
+    """ASR 音频时长折算点数。"""
+    return round(max(0.0, float(asr_seconds or 0)) / 60 * CREDITS_PER_ASR_MINUTE, 2)
+
+
+def credits_from_usage(usage: dict) -> dict:
+    """把 ZGCI 用量累积器折算成可结算的账单明细。"""
+    usage = usage or {}
+    llm = credits_for_tokens(usage.get("total_tokens", 0))
+    asr = credits_for_audio(usage.get("asr_seconds", 0))
+    return {
+        "llm_tokens": int(usage.get("total_tokens") or 0),
+        "llm_calls": int(usage.get("llm_calls") or 0),
+        "llm_credits": llm,
+        "asr_seconds": round(float(usage.get("asr_seconds") or 0), 1),
+        "asr_calls": int(usage.get("asr_calls") or 0),
+        "asr_credits": asr,
+        "total_credits": round(llm + asr, 2),
+    }

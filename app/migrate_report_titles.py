@@ -11,7 +11,8 @@ from .report_directories import move_to_title, moved_path
 def migrate(output: Path = OUTPUT_DIR, database: Path = DATABASE_PATH) -> list[dict]:
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     backup_dir = output / '.backups'
-    backup_dir.mkdir(exist_ok=True)
+    if not backup_dir.is_dir():
+        backup_dir.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(database) as conn:
         conn.row_factory = sqlite3.Row
         if conn.execute("SELECT 1 FROM jobs WHERE status IN ('queued','running','pausing','cancelling') LIMIT 1").fetchone():

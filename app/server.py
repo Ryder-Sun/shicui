@@ -151,6 +151,34 @@ async def health() -> dict[str, Any]:
     return {"status": "ok", "service": "media-video-analyzer", "worker": any(not task.done() for task in job_manager.worker_tasks)}
 
 
+# ---------------------------------------------------------------- 额度钱包 API
+class TopupRequest(BaseModel):
+    amount: float = Field(gt=0, le=100000, description="充值点数")
+    method: str = Field(default="demo", description="支付方式（原型阶段仅 demo）")
+
+
+@app.get("/api/v1/wallet")
+async def get_wallet() -> dict[str, Any]:
+    """钱包快照 + 最近流水。"""
+    wallet = db.get_wallet()
+    return {
+        "wallet": wallet,
+        "ledger": db.list_ledger(limit=50),
+        "pricing": {
+            "credits_per_1k_tokens": 0.5,
+            "credits_per_asr_minute": 1.0,
+            "freeze_per_job": 80,
+        },
+    }
+
+
+@app.post("/api/v1/wallet/topup")
+async def topup(payload: TopupRequest) -> dict[str, Any]:
+    """充值入账。原型阶段直接入账，生产环境应接支付回调验证后再调用。"""
+    balance = db.topup_credits(payload.amount, {"method": payload.method, "source": "api"})
+    return {"wallet": db.get_wallet(), "balance": balance}
+
+
 def _input_lines(request: JobCreateRequest) -> list[str]:
     values = [value.strip() for value in request.urls if value and value.strip()]
     if request.text:
@@ -168,18 +196,50 @@ async def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
         from .sources import parse_input  # 采集链: 商业构建不含
     except ImportError:
         raise HTTPException(status_code=501, detail="本版本不含平台采集功能，请使用本地上传") from None
+    from .config import CREDIT_FREEZE_CAP
+
     accepted, rejected = [], []
+    valid = []
     for value in values:
         try:
             platform, original, final_url = parse_input(value)
+            valid.append((value, final_url, platform))
         except ValueError as exc:
             rejected.append({"input": value, "error": str(exc)})
+
+    if not valid:
+        raise HTTPException(status_code=422, detail={"accepted": [], "rejected": rejected})
+
+    # 额度硬拦截：提交前一次性冻结全部任务的预估额度，余额不足整体拒绝。
+    freeze_each = round(float(CREDIT_FREEZE_CAP), 2)
+    freeze_total = round(freeze_each * len(valid), 2)
+    wallet_before = db.get_wallet()
+    if wallet_before["available"] < freeze_total:
+        raise HTTPException(
+            status_code=402,
+            detail={
+                "error": "额度不足",
+                "required": freeze_total,
+                "available": wallet_before["available"],
+                "hint": "请先充值后再提交任务",
+            },
+        )
+
+    for value, final_url, platform in valid:
+        job = db.create_job(
+            value, final_url, platform, source_kind="manual",
+            analysis_goal=request.analysis_goal.strip(),
+        )
+        if not db.freeze_credits(freeze_each, job["id"]):
+            # 理论上不会走到（前面已检查总额），兜底：把已建的标记失败并退还
+            db.update_job(job["id"], status="failed", error="额度不足，未冻结")
+            rejected.append({"input": value, "error": "额度不足"})
             continue
-        job = db.create_job(value, final_url, platform, source_kind="manual", analysis_goal=request.analysis_goal.strip())
-        accepted.append(job)
+        db.update_job(job["id"], credit_frozen=freeze_each)
+        accepted.append(db.get_job(job["id"]))
         await job_manager.enqueue(job["id"])
     if not accepted:
-        raise HTTPException(status_code=422, detail={"accepted": [], "rejected": rejected})
+        raise HTTPException(status_code=402, detail={"accepted": [], "rejected": rejected})
     return {"jobs": [_job_public(job) for job in accepted], "rejected": rejected}
 
 
@@ -385,7 +445,10 @@ async def batch_delete_reports(payload: BatchDownloadRequest) -> dict:
         deleted = db.delete_reports(payload.report_ids)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=exc.args[0]) from exc
-    refresh_groups(db)
+    # 采集链按重构拆到 app.sources；商业构建可能不含该包，缺失时跳过自动分组。
+    with contextlib.suppress(ImportError):
+        from .sources.library import refresh_groups
+        refresh_groups(db)
     return {"deleted": deleted}
 
 

@@ -1,0 +1,8 @@
+# 视萃运行依赖（与已删除的 MediaCrawler 无关，独立安装）
+fastapi
+uvicorn
+requests
+pydantic
+playwright
+python-pptx
+yt-dlp

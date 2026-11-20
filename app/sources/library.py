@@ -14,7 +14,13 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from playwright.async_api import async_playwright
+try:  # 采集链可选依赖：缺失时主服务仍应能启动
+    from playwright.async_api import async_playwright
+
+    PLAYWRIGHT_AVAILABLE = True
+except ImportError:  # pragma: no cover
+    async_playwright = None  # type: ignore[assignment]
+    PLAYWRIGHT_AVAILABLE = False
 
 from ..config import DOUYIN_COOKIE_PATH
 from ..db import Database
@@ -58,6 +64,13 @@ class DouyinLibrarySync:
     async def sync(self, *, days: int = 90, limit: int = 200) -> dict[str, Any]:
         days = max(1, min(days, 3650))
         limit = max(1, min(limit, 200))
+        if not PLAYWRIGHT_AVAILABLE:
+            return {
+                "status": "error",
+                "message": "缺少 Playwright，请先在项目环境安装 playwright 并下载 Chromium",
+                "scanned": 0, "stored": 0, "selected": 0,
+                "warnings": ["Playwright 未安装"],
+            }
         if not _cookie_pairs():
             return {
                 "status": "unauthorized",

@@ -11,6 +11,9 @@
   <script defer src="/assets/icons.js?v=20261021-composer"></script>
   <script defer src="/assets/app.js?v=20261021-composer"></script>
   <link rel="stylesheet" href="/assets/navigation.css?v=20261021-composer">
+  <link rel="stylesheet" href="/assets/wallet.css?v=20261120">
+  <link rel="stylesheet" href="/assets/refine.css?v=20261108-refine2">
+  <link rel="stylesheet" href="/assets/neo-brutalism.css?v=20261120-neo2">
 </head>
 <body>
   <a class="skip-link" href="#main">跳至正文</a>
@@ -20,17 +23,61 @@
       <a href="#import" data-page="import"><span data-icon="plus"></span>新建分析</a>
       <a href="#library" data-page="library"><span data-icon="library"></span>知识库</a>
     </nav>
-    <button id="account-toggle" class="account-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="account-panel"><span id="account-dot" class="status-dot" aria-hidden="true"></span><span id="account-label">抖音连接</span></button>
+    <button id="wallet-toggle" class="wallet-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="wallet-panel" title="额度钱包">
+      <span class="wallet-icon" aria-hidden="true">◈</span><span id="wallet-badge" class="wallet-badge">— 点</span>
+    </button>
+    <button id="account-toggle" class="account-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="account-panel"><span id="account-dot" class="status-dot" aria-hidden="true"></span><span id="account-label">账号连接</span></button>
   </header>
-  <dialog id="account-panel" class="account-panel" aria-labelledby="account-heading" aria-describedby="account-message">
-    <div class="dialog-heading"><div><span class="account-eyebrow">账号状态</span><h2 id="account-heading" tabindex="-1">抖音连接</h2></div><button id="account-close" class="dialog-close" aria-label="关闭抖音连接窗口"><span data-icon="close"></span></button></div>
-    <div class="account-content"><div class="account-state"><span id="account-state-mark" class="account-state-mark" aria-hidden="true"></span><div><strong id="account-state-label">正在检查</strong><p id="account-message" role="status">正在读取连接状态…</p></div></div><p class="account-privacy">扫码只在本机完成，登录信息不会上传。</p><div class="qr-frame"><img id="login-qr" class="qr" alt="使用抖音扫描此登录二维码" hidden><p id="qr-hint" class="qr-hint" hidden>打开抖音扫一扫，完成后此窗口会自动更新。</p></div></div>
-    <div class="account-actions"><button id="login-start" class="primary">扫码连接</button><button id="login-logout" class="text-button" hidden>退出登录</button></div>
+
+  <dialog id="wallet-panel" class="wallet-panel" aria-labelledby="wallet-heading">
+    <div class="wallet-head">
+      <div><h2 id="wallet-heading">额度钱包</h2><p class="wallet-sub">按真实用量计费 · 余额不足时提交将被拦截</p></div>
+      <button id="wallet-close" class="dialog-close" aria-label="关闭钱包"><span data-icon="close"></span></button>
+    </div>
+    <div class="wallet-balance">
+      <div class="wb-main"><span class="wb-label">可用额度</span><strong id="wb-available">—</strong><span class="wb-unit">点</span></div>
+      <div class="wb-side"><div><span>冻结中</span><b id="wb-frozen">—</b></div><div><span>累计消耗</span><b id="wb-spent">—</b></div></div>
+    </div>
+    <div class="wallet-topup">
+      <h3>充值</h3>
+      <div class="topup-plans">
+        <button type="button" class="topup-plan" data-amount="50">50 点<small>¥5</small></button>
+        <button type="button" class="topup-plan is-on" data-amount="200">200 点<small>¥20</small></button>
+        <button type="button" class="topup-plan" data-amount="500">500 点<small>¥50</small></button>
+      </div>
+      <p class="wallet-note">原型阶段点击即入账，正式版将接支付通道。</p>
+      <p id="wallet-feedback" class="notice" role="status" hidden></p>
+      <button type="button" id="topup-confirm" class="primary">确认充值</button>
+    </div>
+    <div class="wallet-ledger">
+      <h3>最近流水</h3>
+      <div id="wallet-ledger-list" class="ledger-list"><p class="empty">加载中…</p></div>
+    </div>
+  </dialog>
+  <dialog id="account-panel" class="account-panel platform-panel" aria-labelledby="account-heading" aria-describedby="account-privacy">
+    <header class="platform-panel-head">
+      <div>
+        <span class="panel-eyebrow">PLATFORM ACCOUNTS</span>
+        <h2 id="account-heading" tabindex="-1">连接账号</h2>
+        <p id="account-privacy" class="panel-subtitle">登录在打开的浏览器窗口中完成，Cookie 只保存在本机，不会上传。</p>
+      </div>
+      <button id="account-close" class="dialog-close" aria-label="关闭账号连接窗口"><span data-icon="close"></span></button>
+    </header>
+    <div class="platform-meter">
+      <p><strong id="account-count">0</strong><span> / 4 个平台已连接</span></p>
+      <div class="platform-meter-track" aria-hidden="true"><span id="account-meter-fill"></span></div>
+    </div>
+    <div id="account-platforms" class="platform-grid"><p class="empty">正在读取连接状态…</p></div>
+    <div class="qr-frame"><img id="login-qr" class="qr" alt="使用抖音扫描此登录二维码" hidden><p id="qr-hint" class="qr-hint" hidden>打开抖音扫一扫，完成后此窗口会自动更新。</p></div>
+    <footer class="platform-panel-foot">
+      <p class="platform-foot-hint">连接后可在收藏夹里手动勾选视频，分析全程在本机完成。</p>
+      <div class="platform-foot-actions"><span id="account-summary" class="account-summary">—</span><button id="favorites-entry" class="primary" type="button">从收藏夹选择 <span aria-hidden="true">→</span></button></div>
+    </footer>
   </dialog>
   <dialog id="logout-dialog" class="account-confirm-dialog" aria-labelledby="logout-heading" aria-describedby="logout-description">
     <div class="confirm-icon" aria-hidden="true"><span data-icon="logout"></span></div>
-    <h2 id="logout-heading">退出抖音登录？</h2>
-    <p id="logout-description">将移除本机保存的抖音登录信息。下次读取抖音视频前，需要重新扫码连接。</p>
+    <h2 id="logout-heading">退出登录？</h2>
+    <p id="logout-description">将移除本机保存的登录信息。</p>
     <div class="confirm-actions"><button id="logout-cancel" class="text-button">暂不退出</button><button id="logout-confirm" class="primary">退出登录</button></div>
   </dialog>
   <main id="main" tabindex="-1">
@@ -51,6 +98,7 @@
             <p id="input-hint" class="muted composer-hint">支持完整分享文本，重复输入会自动合并</p>
             <span id="input-count" class="muted composer-hint">尚未输入</span>
             <button id="goal-toggle" type="button" class="composer-chip" aria-expanded="false" aria-controls="goal-field">＋ 学习目标</button>
+            <button id="favorites-open" type="button" class="composer-chip" aria-haspopup="dialog" aria-controls="favorites-dialog">＋ 收藏夹</button>
             <button id="import-submit" class="primary" type="submit">开始分析 <span data-icon="arrowUpRight"></span></button>
           </div>
           <div id="goal-field" class="goal-field" hidden>
@@ -100,6 +148,22 @@
       <form id="create-group-form"><label>新建分组 <input id="new-group-name" maxlength="50" required placeholder="输入分组名称"></label><button type="submit" class="text-button">新建</button></form>
       <p id="groups-feedback" class="notice" role="status" hidden></p>
       <div id="group-management-list"></div>
+    </dialog>
+    <dialog id="favorites-dialog" class="favorites-dialog" aria-labelledby="favorites-heading">
+      <header class="favorites-head">
+        <div><span class="panel-eyebrow">SAVED VIDEOS</span><h2 id="favorites-heading" tabindex="-1">从收藏夹选择</h2><p class="panel-subtitle">勾选想分析的视频，一次批量入队。</p></div>
+        <button id="favorites-close" class="dialog-close" aria-label="关闭收藏夹窗口"><span data-icon="close"></span></button>
+      </header>
+      <div class="favorites-toolbar">
+        <div id="favorites-platforms" class="favorites-platforms" role="group" aria-label="选择平台"></div>
+        <div class="favorites-toolbar-right">
+          <label class="favorites-folder-label"><span>收藏夹</span><select id="favorites-folder"></select></label>
+          <button id="favorites-refresh" class="library-button" type="button">刷新</button>
+        </div>
+      </div>
+      <p id="favorites-feedback" class="notice" role="status" hidden></p>
+      <div id="favorites-grid" class="favorites-grid"><p class="empty">选择平台后读取收藏夹。</p></div>
+      <div class="favorites-footer"><span id="favorites-count" aria-live="polite">已选 0 个视频</span><button id="favorites-analyze" class="primary" type="button" disabled>分析所选</button></div>
     </dialog>
     <section id="page-report" class="page report-page" aria-label="视频分析报告" hidden>
       <div class="report-toolbar"><a id="report-back" href="#library">← 返回知识库</a></div>

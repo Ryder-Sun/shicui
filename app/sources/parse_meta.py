@@ -50,11 +50,64 @@ def _ts2str(v, unit="s"):
         return ""
 
 
+def _normalize_ytdlp(platform: str, r: dict) -> dict:
+    """采集统一走 yt-dlp 后，抖音/B站/小红书拿到的是 yt-dlp 字段。
+
+    这里把通用字段翻译成各平台原生记录形状，使下面三个解析器与历史缓存
+    jsonl 完全不用改。YouTube 本身已按 yt-dlp 字段解析，直接返回。
+    """
+    if platform == "youtube" or not isinstance(r, dict):
+        return r
+    native = {"douyin": "aweme_id", "bilibili": "bvid", "xhs": "note_id"}.get(platform)
+    if native and r.get(native):
+        return r  # 历史缓存（原生字段），保持原样
+    if not (r.get("id") or r.get("webpage_url") or r.get("title")):
+        return r
+    video_id = str(r.get("id") or "")
+    title = r.get("title") or r.get("description") or ""
+    author = r.get("uploader") or r.get("channel") or r.get("creator") or ""
+    ts = r.get("timestamp") or r.get("upload_date") or 0
+    try:
+        duration = int(r.get("duration") or 0)
+    except (TypeError, ValueError):
+        duration = 0
+    likes = r.get("like_count") or 0
+    comments = r.get("comment_count") or 0
+    views = r.get("view_count") or 0
+    cover = r.get("thumbnail") or ""
+    if platform == "douyin":
+        return {
+            "aweme_id": video_id, "desc": title,
+            "author": {"nickname": author}, "create_time": ts,
+            "video": {"duration": duration * 1000},
+            "statistics": {"digg_count": likes, "comment_count": comments, "play_count": views},
+            "cover_url": cover,
+        }
+    if platform == "bilibili":
+        return {
+            "bvid": video_id, "title": title,
+            "owner": {"name": author, "mid": r.get("uploader_id") or ""},
+            "pubdate": ts, "duration": duration,
+            "stat": {"like": likes, "reply": comments, "view": views},
+            "pic": cover,
+        }
+    if platform == "xhs":
+        return {
+            "note_id": video_id, "title": title,
+            "user": {"nickname": author, "user_id": r.get("uploader_id") or ""},
+            # yt-dlp 的 timestamp 是秒；upload_date 是 YYYYMMDD，不能当秒乘。
+            "time": int(ts) * 1000 if isinstance(ts, (int, float)) and 0 < ts < 1e11 else 0,
+            "interact_info": {"liked_count": likes, "comment_count": comments},
+            "cover": {"url_default": cover},
+        }
+    return r
+
+
 def parse_meta(rec: dict, platform: str) -> dict:
-    parsers = {"douyin": _douyin, "bilibili": _bilibili, "xhs": _xhs}
+    parsers = {"douyin": _douyin, "bilibili": _bilibili, "xhs": _xhs, "youtube": _youtube}
     if platform not in parsers:
         raise ValueError(f"未知平台: {platform}")
-    meta = parsers[platform](rec)
+    meta = parsers[platform](_normalize_ytdlp(platform, rec))
     meta["original_title"] = meta["title"]
     meta["title"] = clean_title(meta["title"])
     return meta
@@ -168,6 +221,35 @@ def _xhs(r: dict) -> dict:
             or ""
         ),
         "source_url": f"https://www.xiaohongshu.com/explore/{note_id}" if note_id else "",
+    }
+
+
+def _youtube(r: dict) -> dict:
+    """yt-dlp --dump-json 的原始字段 -> 与三平台一致的标准元数据。"""
+    stats = _stats(r, {
+        "likes": [("like_count",), ("likes",)],
+        "comments": [("comment_count",), ("comments_count",)],
+        "views": [("view_count",), ("views",)],
+        "shares": [],
+        "collects": [],
+    })
+    try:
+        duration = int(_get(r, "duration", default=0))
+    except (TypeError, ValueError):
+        duration = None
+    video_id = str(_get(r, "id", default=""))
+    return {
+        "platform": "youtube",
+        "content_id": video_id,
+        "title": (_get(r, "title") or "").strip(),
+        "author": _get(r, "uploader", default="") or _get(r, "channel", default=""),
+        "author_id": str(_get(r, "channel_id", default="")),
+        "create_time": _ts2str(_get(r, "timestamp")),
+        "duration_sec": duration if duration and duration > 0 else None,
+        "stats": stats,
+        "cover_url": _get(r, "thumbnail", default="") or "",
+        "source_url": _get(r, "webpage_url", default="")
+        or (f"https://www.youtube.com/watch?v={video_id}" if video_id else ""),
     }
 
 

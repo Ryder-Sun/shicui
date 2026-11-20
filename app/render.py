@@ -48,7 +48,8 @@ def _video_html(meta: dict, cover_path, run_dir=None) -> str:
     local_src = ""
     if run_dir:
         try:
-            media_files = sorted(Path(run_dir).rglob("video.*"))
+            media_files = [path for path in Path(run_dir).rglob("video*") if path.is_file() and path.suffix.lower() in {".mp4", ".webm", ".mov", ".m4v"}]
+            media_files.sort(key=lambda path: path.name)
             if media_files:
                 local_src = media_files[0].relative_to(Path(run_dir)).as_posix()
         except (OSError, ValueError, TypeError):

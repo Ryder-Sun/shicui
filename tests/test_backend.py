@@ -10,7 +10,7 @@ from app.db import Database
 from app import cli
 from app.jobs import JobManager
 from app.jobs import _redact_error
-from app.library import classify_title
+from app.sources.titles_util import classify_title
 from app.server import app
 
 

@@ -121,6 +121,28 @@ class Database:
                     source_report_ids TEXT NOT NULL DEFAULT '[]',
                     updated_at TEXT NOT NULL
                 );
+                -- 额度钱包：单账户本地模型，id 固定为 'default'。
+                -- available 可用 / frozen 冻结中 / lifetime_spent 累计消耗。
+                CREATE TABLE IF NOT EXISTS wallet (
+                    id TEXT PRIMARY KEY,
+                    available REAL NOT NULL DEFAULT 0,
+                    frozen REAL NOT NULL DEFAULT 0,
+                    lifetime_topup REAL NOT NULL DEFAULT 0,
+                    lifetime_spent REAL NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                -- 账单流水：freeze / settle / refund / topup 四类。
+                CREATE TABLE IF NOT EXISTS ledger (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    kind TEXT NOT NULL,
+                    amount REAL NOT NULL,
+                    balance_after REAL NOT NULL,
+                    job_id TEXT,
+                    detail TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_ledger_created ON ledger(created_at DESC);
                 """
             )
             conn.execute("CREATE TABLE IF NOT EXISTS report_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE)")
@@ -130,11 +152,23 @@ class Database:
             if "deleted_at" not in report_columns:
                 conn.execute("ALTER TABLE reports ADD COLUMN deleted_at TEXT")
             conn.execute("INSERT OR IGNORE INTO report_groups(id, name) VALUES (?, ?)", ("builtin-self-media", "自媒体"))
+            # 首次初始化赠送试用额度，避免用户第一次使用就被拦截
+            from .config import FREE_TRIAL_CREDITS
+            conn.execute(
+                "INSERT OR IGNORE INTO wallet(id, available, frozen, created_at, updated_at) VALUES (?, ?, 0, ?, ?)",
+                ("default", float(FREE_TRIAL_CREDITS), now_iso(), now_iso()),
+            )
             columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()}
             if "retry_count" not in columns:
                 conn.execute("ALTER TABLE jobs ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0")
             if "analysis_goal" not in columns:
                 conn.execute("ALTER TABLE jobs ADD COLUMN analysis_goal TEXT NOT NULL DEFAULT ''")
+            if "credit_frozen" not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN credit_frozen REAL NOT NULL DEFAULT 0")
+            if "credit_settled" not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN credit_settled REAL NOT NULL DEFAULT 0")
+            if "usage_json" not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN usage_json TEXT NOT NULL DEFAULT '{}'")
             for key, name in (("education", "教育"), ("cognition", "认知"), ("business", "商业"), ("self_media", "自媒体"), ("other", "其他")):
                 conn.execute(
                     "INSERT OR IGNORE INTO groups(key, name, updated_at) VALUES (?, ?, ?)",
@@ -212,6 +246,8 @@ class Database:
     def update_job(self, job_id: str, **fields: Any) -> Optional[dict[str, Any]]:
         allowed = {
             "status", "phase", "progress", "run_dir", "error", "cancel_requested", "finished_at",
+            # 计费字段：冻结/结算/真实用量
+            "credit_frozen", "credit_settled", "usage_json",
         }
         updates = {key: value for key, value in fields.items() if key in allowed}
         if not updates:
@@ -418,3 +454,106 @@ class Database:
         with self.connect() as conn:
             rows = conn.execute("SELECT * FROM groups ORDER BY key").fetchall()
         return self._rows(rows)
+
+    # ---------------------------------------------------------------- 额度钱包
+    def get_wallet(self) -> dict[str, Any]:
+        """读取钱包快照（含可用/冻结/累计）。"""
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM wallet WHERE id='default'").fetchone()
+        if not row:
+            return {"id": "default", "available": 0.0, "frozen": 0.0,
+                    "lifetime_topup": 0.0, "lifetime_spent": 0.0}
+        return self._row(row)  # type: ignore[return-value]
+
+    def frozen_for_job(self, job_id: str) -> float:
+        """从账本读取该任务尚未退还的冻结额（结算兜底）。"""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(amount),0) AS amt FROM ledger "
+                "WHERE job_id=? AND kind='freeze'",
+                (job_id,),
+            ).fetchone()
+            refunded = conn.execute(
+                "SELECT COALESCE(SUM(amount),0) AS amt FROM ledger "
+                "WHERE job_id=? AND kind='refund'",
+                (job_id,),
+            ).fetchone()
+        return round(float(row["amt"]) - float(refunded["amt"]), 2)
+
+    def list_ledger(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM ledger ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return self._rows(rows)
+
+    def _add_ledger(self, conn: sqlite3.Connection, kind: str, amount: float,
+                    job_id: Optional[str], detail: dict) -> None:
+        bal = conn.execute("SELECT available FROM wallet WHERE id='default'").fetchone()[0]
+        conn.execute(
+            "INSERT INTO ledger(kind, amount, balance_after, job_id, detail, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (kind, float(amount), float(bal), job_id, _json(detail), now_iso()),
+        )
+
+    def freeze_credits(self, amount: float, job_id: str) -> bool:
+        """提交前冻结额度。原子条件更新：余额不足返回 False，绝不超扣。"""
+        amount = round(float(amount), 2)
+        if amount <= 0:
+            return True
+        with self.connect() as conn:
+            cur = conn.execute(
+                "UPDATE wallet SET available=available-?, frozen=frozen+?, updated_at=? "
+                "WHERE id='default' AND available>=?",
+                (amount, amount, now_iso(), amount),
+            )
+            if cur.rowcount != 1:
+                return False
+            self._add_ledger(conn, "freeze", amount, job_id, {"job_id": job_id})
+        return True
+
+    def settle_credits(self, frozen: float, actual: float, job_id: str, detail: dict) -> float:
+        """完成时按实结算：释放冻结，扣实际，退还差额。返回实际扣除额。"""
+        frozen = round(float(frozen), 2)
+        actual = round(max(0.0, float(actual)), 2)
+        refund = round(max(0.0, frozen - actual), 2)
+        extra = round(max(0.0, actual - frozen), 2)
+        with self.connect() as conn:
+            # 释放冻结；若实际超出冻结，从可用里补扣（正常不会发生）
+            conn.execute(
+                "UPDATE wallet SET frozen=MAX(0, frozen-?), "
+                "available=available-?+?-?, lifetime_spent=lifetime_spent+?, updated_at=? "
+                "WHERE id='default'",
+                (frozen, extra, refund, actual, actual, now_iso()),
+            )
+            self._add_ledger(conn, "settle", -actual, job_id,
+                             {**detail, "frozen": frozen, "refund": refund, "extra": extra})
+        return actual
+
+    def refund_credits(self, frozen: float, job_id: str, reason: str = "") -> None:
+        """失败/取消时全额退还冻结额度。"""
+        frozen = round(float(frozen), 2)
+        if frozen <= 0:
+            return
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE wallet SET frozen=MAX(0, frozen-?), available=available+?, updated_at=? "
+                "WHERE id='default'",
+                (frozen, frozen, now_iso()),
+            )
+            self._add_ledger(conn, "refund", frozen, job_id, {"reason": reason})
+
+    def topup_credits(self, amount: float, detail: dict) -> float:
+        """充值入账（原型演示/后续接支付通道用）。返回充值后余额。"""
+        amount = round(float(amount), 2)
+        if amount <= 0:
+            return self.get_wallet()["available"]
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE wallet SET available=available+?, lifetime_topup=lifetime_topup+?, updated_at=? "
+                "WHERE id='default'",
+                (amount, amount, now_iso()),
+            )
+            self._add_ledger(conn, "topup", amount, None, detail)
+            bal = conn.execute("SELECT available FROM wallet WHERE id='default'").fetchone()[0]
+        return float(bal)

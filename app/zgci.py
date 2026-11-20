@@ -3,6 +3,7 @@
 
 注意: hub.zgci.org 证书有 TLS 协商问题, 全部请求 verify=False。
 """
+import contextlib
 import json
 import threading
 import time
@@ -33,6 +34,17 @@ class ZGCI:
         self.llm_model = llm_model
         self.asr_model = asr_model
         self.session = self._new_session()
+        # 真实用量累积器：一次任务内所有 chat / ASR 调用共享，任务结束时读出计费。
+        # ASR 端点不返回 usage，按音频秒数单独累计（见 transcribe_adaptive）。
+        self.usage = {
+            "llm_calls": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "reasoning_tokens": 0,
+            "asr_seconds": 0.0,
+            "asr_calls": 0,
+        }
 
     def _new_session(self) -> requests.Session:
         session = requests.Session()
@@ -82,6 +94,15 @@ class ZGCI:
                 if r.status_code != 200:
                     raise ZGCIError(f"HTTP {r.status_code}: {r.text[:300]}")
                 data = r.json()
+                # 累积真实 token 用量（用量统计失败绝不能影响主流程）
+                with contextlib.suppress(Exception):
+                    u = data.get("usage") or {}
+                    self.usage["llm_calls"] += 1
+                    self.usage["prompt_tokens"] += int(u.get("prompt_tokens") or 0)
+                    self.usage["completion_tokens"] += int(u.get("completion_tokens") or 0)
+                    self.usage["total_tokens"] += int(u.get("total_tokens") or 0)
+                    self.usage["reasoning_tokens"] += int(
+                        (u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)
                 choice = data["choices"][0]
                 message = choice["message"]
                 content = message.get("content") or ""
@@ -157,6 +178,8 @@ class ZGCI:
         if 0 < duration <= ASR_CHUNK_SEC + 5:
             try:
                 text = self._asr_with_retry(wav)
+                self.usage["asr_calls"] += 1
+                self.usage["asr_seconds"] += float(duration)
                 text = text.strip()
                 if text and len(text) >= duration * ASR_MIN_CHARS_PER_SEC:
                     return text, "整段一次过"
@@ -181,6 +204,8 @@ class ZGCI:
             offset = i * ASR_CHUNK_SEC
             try:
                 t = self._asr_with_retry(c).strip()
+                self.usage["asr_calls"] += 1
+                self.usage["asr_seconds"] += float(ASR_CHUNK_SEC)
             except ZGCIError as e:
                 raise ZGCIError(f"第{i + 1}/{len(chunks)}段音频转写失败，请重新处理：{e}") from e
             if t:

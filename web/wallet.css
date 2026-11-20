@@ -1,0 +1,63 @@
+/* 额度钱包 UI —— 沿用新野兽派：硬描边 + 硬投影 + 米白 + 朱砂 */
+.wallet-button{
+  display:flex;align-items:center;gap:7px;height:42px;padding:0 14px;margin:0;
+  border:2px solid #14110F;background:#FDFBF6;box-shadow:3px 3px 0 #14110F;
+  color:#14110F;font-size:13px;font-weight:700;cursor:pointer;
+  transition:transform .12s cubic-bezier(.2,.8,.2,1),box-shadow .12s cubic-bezier(.2,.8,.2,1);
+}
+.wallet-button:hover{transform:translate(2px,2px);box-shadow:1px 1px 0 #14110F;background:#F4F1E8}
+.wallet-icon{font-size:16px;color:#D9452B;line-height:1}
+.wallet-badge{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;white-space:nowrap}
+.wallet-badge.is-low{color:#D9452B}
+
+.wallet-panel{
+  width:min(560px,calc(100vw - 32px));max-height:calc(100dvh - 40px);padding:0;
+  border:3px solid #14110F;border-radius:0;background:#FDFBF6;box-shadow:8px 8px 0 #14110F;
+  color:#2A2621;overflow:auto;
+}
+.wallet-panel::backdrop{background:rgba(20,17,15,.45)}
+.wallet-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:22px 24px 18px;border-bottom:3px solid #14110F}
+.wallet-head h2{margin:0;font-size:22px;font-weight:800;color:#14110F;-webkit-text-stroke:.3px currentColor}
+.wallet-sub{margin:6px 0 0;font-size:12px;color:#6E675E}
+.wallet-head .dialog-close{border:2px solid #14110F;background:#FDFBF6;width:32px;height:32px;display:grid;place-items:center;cursor:pointer;box-shadow:2px 2px 0 #14110F}
+
+.wallet-balance{display:flex;gap:24px;align-items:stretch;padding:22px 24px;border-bottom:2px solid #14110F;background:#F4F1E8}
+.wb-main{flex:1;display:flex;flex-direction:column;gap:2px}
+.wb-label{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#6E675E;font-weight:700}
+.wb-main strong{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:48px;line-height:1.1;color:#14110F;letter-spacing:-.04em;-webkit-text-stroke:.5px currentColor}
+.wb-unit{font-size:12px;color:#6E675E;font-weight:700}
+.wb-side{display:flex;flex-direction:column;justify-content:center;gap:10px;min-width:130px;border-left:2px solid #14110F;padding-left:20px}
+.wb-side div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:12px;color:#6E675E}
+.wb-side b{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:15px;color:#14110F}
+
+.wallet-topup,.wallet-ledger{padding:20px 24px}
+.wallet-topup{border-bottom:2px solid #14110F}
+.wallet-topup h3,.wallet-ledger h3{margin:0 0 14px;font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:#14110F;font-weight:800}
+.topup-plans{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.topup-plan{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px;border:2px solid #14110F;background:#FDFBF6;box-shadow:3px 3px 0 #14110F;color:#14110F;font-size:16px;font-weight:800;cursor:pointer;transition:transform .12s,box-shadow .12s}
+.topup-plan:hover{transform:translate(2px,2px);box-shadow:1px 1px 0 #14110F}
+.topup-plan.is-on{background:#D9452B;color:#FDFBF6;box-shadow:inset 0 0 0 2px #14110F,3px 3px 0 #14110F}
+.topup-plan small{font-size:11px;font-weight:600;opacity:.75}
+.wallet-note{margin:12px 0 16px;font-size:11.5px;color:#6E675E}
+.wallet-topup .primary{width:100%;height:44px;border:2px solid #14110F;background:#14110F;color:#FDFBF6;box-shadow:4px 4px 0 #D9452B;font-size:14px;font-weight:700;cursor:pointer}
+.wallet-topup .primary:hover{transform:translate(2px,2px);box-shadow:2px 2px 0 #D9452B}
+.wallet-topup .primary:disabled{opacity:.6;cursor:wait;transform:none}
+
+.ledger-head,.ledger-row{display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid #E4DED2;font-size:12px}
+.ledger-head{color:#6E675E;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;border-bottom:2px solid #14110F}
+.ledger-kind{font-weight:700;color:#14110F}
+.ledger-amt{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700;font-variant-numeric:tabular-nums}
+.ledger-amt.in{color:#1E7A4C}
+.ledger-amt.out{color:#D9452B}
+.ledger-time{color:#9A9388;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;text-align:right}
+.wallet-panel .notice{margin:10px 0 0;padding:8px 10px;border:2px solid #14110F;background:#F4F1E8;font-size:12px}
+.wallet-panel .notice.error{border-color:#D9452B;color:#D9452B}
+
+@media (max-width:700px){
+  .wallet-button{height:38px;padding:0 10px;font-size:12px}
+  .site-header .wallet-button{margin-right:auto}
+  .wallet-panel{padding:0}
+  .wallet-head,.wallet-balance,.wallet-topup,.wallet-ledger{padding:16px}
+  .wb-main strong{font-size:38px}
+  .topup-plans{gap:8px}
+}

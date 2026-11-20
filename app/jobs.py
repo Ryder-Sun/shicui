@@ -47,7 +47,8 @@ def _redact_error(value: Any) -> str:
     return text[-4000:]
 
 
-def _add_manifest_fields(run_dir: Path, job: dict, *, report_id: Optional[str] = None) -> Path:
+def _add_manifest_fields(run_dir: Path, job: dict, *, report_id: Optional[str] = None,
+                         usage: Optional[dict] = None, billing: Optional[dict] = None) -> Path:
     manifest_path = run_dir / "manifest.json"
     if not manifest_path.exists():
         return manifest_path
@@ -63,6 +64,11 @@ def _add_manifest_fields(run_dir: Path, job: dict, *, report_id: Optional[str] =
         "report_id": report_id,
         "completed_at": now_iso(),
     }
+    # 真实用量与账单（增量字段，不触碰旧键，兼容断点续渲）
+    if usage:
+        manifest["usage"] = usage
+    if billing:
+        manifest["billing"] = billing
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     return manifest_path
 
@@ -158,6 +164,12 @@ class JobManager:
                     status, error = "cancelled", None
                 else:
                     status, error = "failed", _redact_error(exc)
+                # 失败/取消/暂停：退还冻结额度（暂停保留冻结，等 resume 再结算）
+                if status in {"failed", "cancelled"}:
+                    self.db.refund_credits(
+                        float(job.get("credit_frozen") or 0) or self.db.frozen_for_job(job_id),
+                        job_id, reason=f"{status}: {str(error or '')[:80]}",
+                    )
                 self.db.update_job(job_id, status=status, error=error, cancel_requested=0,
                                    finished_at=None if status == "paused" else now_iso())
                 if status == "failed" and self._should_auto_retry(job, exc):
@@ -211,7 +223,19 @@ class JobManager:
                 category=category,
                 category_confidence=category_confidence,
             )
-            manifest_path = _add_manifest_fields(Path(result["run_dir"]), job, report_id=report_stub["id"])
+            # 真实用量 → 按实结算：释放冻结，扣实际，退还差额
+            from .config import credits_from_usage
+            usage = result.get("usage") or {}
+            billing = credits_from_usage(usage)
+            frozen = float(job.get("credit_frozen") or 0) or self.db.frozen_for_job(job_id)
+            actual = self.db.settle_credits(
+                frozen, billing["total_credits"], job_id,
+                {"llm_tokens": billing["llm_tokens"], "asr_seconds": billing["asr_seconds"]},
+            )
+            manifest_path = _add_manifest_fields(
+                Path(result["run_dir"]), job, report_id=report_stub["id"],
+                usage=usage, billing={**billing, "frozen": frozen, "settled": actual},
+            )
             self.db.update_job(
                 job_id,
                 status="succeeded",
@@ -220,6 +244,8 @@ class JobManager:
                 run_dir=str(result["run_dir"]),
                 finished_at=now_iso(),
                 error=None,
+                credit_settled=actual,
+                usage_json=json.dumps(usage, ensure_ascii=False),
             )
             if job.get("library_item_id"):
                 self.db.update_library_item(
@@ -256,6 +282,10 @@ class JobManager:
             elif action == "delete":
                 if status == "succeeded":
                     raise ValueError("已完成任务关联知识库报告，不能在任务列表删除")
+                # 删除未结算任务：退还冻结额度（幂等，按 credit_frozen 是否已被结算判断）
+                if not job.get("credit_settled") and float(job.get("credit_frozen") or 0) > 0:
+                    self.db.refund_credits(float(job["credit_frozen"]), job_id, reason="delete")
+                    self.db.update_job(job_id, credit_frozen=0)
                 # Keep the run directory and a tombstone, preventing startup re-indexing.
                 result = self.db.update_job(job_id, status="deleted", cancel_requested=1, finished_at=now_iso())
                 if result is None:

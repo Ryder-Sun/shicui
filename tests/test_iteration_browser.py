@@ -46,7 +46,10 @@ def test_goal_submission_topic_citations_and_download(tmp_path):
             route.fulfill(content_type=content_type, body=file.read_bytes())
 
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True)
+        try:
+            browser = playwright.chromium.launch(headless=True)
+        except Exception:  # 本机没装 Playwright 自带 Chromium 时退回系统 Chrome
+            browser = playwright.chromium.launch(channel='chrome', headless=True)
         page = browser.new_page(accept_downloads=True)
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.route('**/*', serve)

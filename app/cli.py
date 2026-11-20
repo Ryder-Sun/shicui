@@ -107,7 +107,8 @@ def run_pipeline(
             raise RuntimeError("没等到 Chrome 调试端口，请先启动远程调试后重试")
     if not cached:
         need_login = force_login or not crawl.has_login_state(platform)
-        emit(2, "crawl", "MediaCrawler 采集元数据、视频和评论 …", 12)
+        # 重构后四个平台统一由 yt-dlp 采集；公开视频无需登录，登录态只影响可见范围。
+        emit(2, "crawl", "yt-dlp 采集元数据、视频和评论 …", 12)
         rc, logpath = crawl.run_crawler(
             platform,
             final_url,
@@ -118,7 +119,7 @@ def run_pipeline(
         )
         check_cancel()
         if rc != 0:
-            raise RuntimeError(f"MediaCrawler 退出码 {rc}: {crawl.tail_log(logpath)}")
+            raise RuntimeError(f"yt-dlp 退出码 {rc}: {crawl.tail_log(logpath)}")
 
     emit(3, "metadata", "解析元数据 …", 24)
     if cached:
@@ -207,12 +208,14 @@ def run_pipeline(
         "analysis": analysis,
         "transcript": transcript,
         "models": models,
+        # 真实用量：ZGCI 累积的 token/ASR 秒数，供计费层按实结算。
+        "usage": dict(zgci.usage),
     }
 
 
 def main():
     parser = argparse.ArgumentParser(
-        prog="视萃", description="视频链接 -> 结构化分析产出物 (MediaCrawler + ZGCI)"
+        prog="视萃", description="视频链接 -> 结构化分析产出物 (yt-dlp + ZGCI)"
     )
     parser.add_argument("text", help="视频链接或平台分享文本 (抖音/B站/小红书)")
     parser.add_argument("--login", action="store_true", help="强制打开可见浏览器窗口")

@@ -3,10 +3,10 @@
 window.hydrateIcons?.();
 
 const $ = (id) => document.getElementById(id);
-const state = {jobs: [], reports: [], groups: [], deletingReports: false, activeGroup: "", exportingSkill: false, summarizingGroup: false, topicSummary: null, downloading: false, auth: null, page: "import", reportFrom: "library", loading: true, refreshing: false, selectedReports: new Set(), queueOpen: false};
+const state = {jobs: [], reports: [], groups: [], deletingReports: false, activeGroup: "", exportingSkill: false, summarizingGroup: false, topicSummary: null, downloading: false, auth: null, authPlatforms: [], logoutPlatform: "", favorites: {platform: "", folders: [], folderId: "", items: [], selected: new Set(), loading: false}, page: "import", reportFrom: "library", loading: true, refreshing: false, selectedReports: new Set(), queueOpen: false};
 const statuses = {queued: "等待处理", running: "处理中", pausing: "正在暂停", paused: "已暂停", cancelling: "正在取消", succeeded: "报告已生成", failed: "处理失败", cancelled: "已取消"};
 const phases = {queued: "等待处理", starting: "准备处理", parse: "解析链接", crawl: "获取视频", metadata: "读取视频信息", audio: "提取音频", transcribe: "转写音频", analyze: "分析视频内容", render: "生成报告", done: "已完成", completed: "已完成"};
-const platforms = {dy: "抖音", douyin: "抖音", bili: "哔哩哔哩", bilibili: "哔哩哔哩", xhs: "小红书", xiaohongshu: "小红书"};
+const platforms = {dy: "抖音", douyin: "抖音", bili: "哔哩哔哩", bilibili: "哔哩哔哩", xhs: "小红书", xiaohongshu: "小红书", yt: "YouTube", youtube: "YouTube"};
 const active = (job) => ["queued", "running", "pausing", "cancelling"].includes(job.status);
 const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[char]));
 const date = (value) => value ? new Date(value).toLocaleString("zh-CN", {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"}) : "";
@@ -45,7 +45,7 @@ function videoTitle(value) {
 function failureMessage(job) {
   if (/自动重试中/.test(job.error || "")) return job.error;
   const retryPrefix = Number(job.retry_count) > 0 ? `已自动重试 ${job.retry_count} 次：` : "";
-  if (/cookie|登录|login|验证码|captcha/i.test(job.error || "")) return "视频读取需要重新验证抖音登录，请连接抖音后重试。";
+  if (/cookie|登录|login|验证码|captcha/i.test(job.error || "")) return "视频读取需要重新验证账号登录，请在「账号连接」中重新连接对应平台后重试。";
   const messages = {
     crawl: "暂时未能读取视频，请检查链接及登录状态后重试。",
     metadata: "视频信息读取失败，请稍后重试。",
@@ -144,31 +144,53 @@ function notifyJob(job) {
   notice("job-feedback", summary, job.status === "failed");
 }
 
+const authStateLabels = {idle: "未连接", starting: "正在启动浏览器", waiting_qr: "等待登录", success: "已连接", expired: "登录超时", error: "连接失败", cancelled: "已取消"};
+const platformMeta = {
+  douyin: {mark: "抖", scope: "收藏 · 赞过", note: "扫码或浏览器登录"},
+  bilibili: {mark: "B", scope: "多收藏夹 · 稍后再看", note: "读取 SESSDATA 登录态"},
+  xhs: {mark: "红", scope: "收藏 · 赞过", note: "浏览器登录"},
+  youtube: {mark: "YT", scope: "播放列表 · Watch Later", note: "导出本机 Cookie"}
+};
+
 function renderAuth() {
-  const auth = state.auth;
-  if (!auth) return;
-  const connectedLabel = auth.state === "success" ? "抖音已连接" : "已有登录信息";
-  const waiting = ["starting", "waiting_qr"].includes(auth.state);
-  const stateLabels = {idle: auth.logged_in ? "已有登录信息" : "未连接", starting: "正在启动", waiting_qr: "等待扫码", success: "已连接", expired: "二维码已过期", error: "连接失败", cancelled: "已取消"};
-  const stateMark = $("account-state-mark");
-  $("account-state-label").textContent = stateLabels[auth.state] || "连接状态";
-  $("account-message").textContent = auth.logged_in ? (auth.state === "success" ? "登录状态有效，可以开始分析抖音视频。" : "检测到本机登录信息，读取视频时会自动验证。") : auth.message || "尚未连接抖音";
-  stateMark.className = `account-state-mark state-${auth.state || "idle"}`;
-  $("account-label").textContent = auth.logged_in ? connectedLabel : "连接抖音";
-  $("account-dot").classList.toggle("connected", auth.logged_in);
-  $("login-start").hidden = auth.logged_in;
-  $("login-start").disabled = waiting;
-  $("login-start").textContent = waiting ? "等待扫码…" : ["expired", "error"].includes(auth.state) ? "重新扫码连接" : "扫码连接";
-  $("login-logout").hidden = !(auth.logged_in || waiting);
-  $("login-logout").textContent = waiting && !auth.logged_in ? "取消连接" : "退出登录";
-  const showQr = auth.qr_available && waiting && !auth.logged_in;
-  $("login-qr").hidden = !showQr;
-  $("qr-hint").hidden = !showQr;
-  if (showQr && $("login-qr").dataset.session !== auth.session_id) {
-    $("login-qr").dataset.session = auth.session_id;
-    $("login-qr").src = `/api/v1/auth/douyin/qr?session=${encodeURIComponent(auth.session_id || "")}&t=${Date.now()}`;
+  const list = state.authPlatforms || [];
+  const connected = list.filter((entry) => entry.logged_in);
+  $("account-label").textContent = connected.length ? `已连接 ${connected.length} 个账号` : "账号连接";
+  $("account-dot").classList.toggle("connected", connected.length > 0);
+  $("account-summary").textContent = list.length ? `${connected.length} / ${list.length} 已连接` : "—";
+  $("account-count").textContent = String(connected.length);
+  $("account-meter-fill").style.width = `${list.length ? (connected.length / list.length) * 100 : 0}%`;
+
+  const host = $("account-platforms");
+  if (!list.length) {
+    host.innerHTML = '<p class="empty">正在读取连接状态…</p>';
+  } else {
+    host.innerHTML = list.map((entry) => {
+      const meta = platformMeta[entry.platform] || {mark: "·", scope: "公开视频", note: "本机登录"};
+      const waiting = ["starting", "waiting_qr"].includes(entry.state);
+      const status = entry.logged_in
+        ? (entry.state === "success" ? "已连接 · Cookie 已保存" : "已检测到本机登录信息")
+        : (entry.message || authStateLabels[entry.state] || "未连接");
+      const action = waiting ? "waiting" : (entry.logged_in ? "logout" : "start");
+      const buttonLabel = {waiting: "等待登录…", logout: "断开连接", start: ["expired", "error"].includes(entry.state) ? "重新连接" : "连接账号"}[action];
+      return `<article class="platform-card${entry.logged_in ? " is-connected" : ""}${waiting ? " is-waiting" : ""}" style="--brand:${escape(entry.color || "#9b5037")}" data-platform="${escape(entry.platform)}">
+        <div class="platform-card-top"><span class="platform-brand" aria-hidden="true">${escape(meta.mark)}</span><span class="platform-badge">${entry.logged_in ? "已连接" : waiting ? "连接中" : "未连接"}</span></div>
+        <div class="platform-card-body"><h3>${escape(entry.label)}</h3><p class="platform-scope">${escape(meta.scope)}</p><p class="platform-status">${escape(status)}</p></div>
+        <div class="platform-card-foot"><span>${escape(meta.note)}</span><button type="button" class="platform-action" data-auth-action="${action}" data-auth-platform="${escape(entry.platform)}" ${waiting ? "disabled" : ""}>${buttonLabel}</button></div>
+      </article>`;
+    }).join("");
   }
-  if (!showQr) delete $("login-qr").dataset.session;
+
+  const douyin = list.find((entry) => entry.platform === "douyin");
+  const showQr = Boolean(douyin && douyin.qr_available && ["starting", "waiting_qr"].includes(douyin.state) && !douyin.logged_in);
+  const qr = $("login-qr");
+  qr.hidden = !showQr;
+  $("qr-hint").hidden = !showQr;
+  if (showQr && qr.dataset.session !== douyin.session_id) {
+    qr.dataset.session = douyin.session_id;
+    qr.src = `/api/v1/auth/douyin/qr?session=${encodeURIComponent(douyin.session_id || "")}&t=${Date.now()}`;
+  }
+  if (!showQr) delete qr.dataset.session;
 }
 
 async function refresh() {
@@ -177,10 +199,10 @@ async function refresh() {
   const previousJobs = state.jobs;
   const oldJobs = JSON.stringify(state.jobs);
   const oldReports = JSON.stringify([state.reports, state.groups]);
-  const results = await Promise.allSettled([api("/jobs?limit=500"), api("/reports?limit=500"), api("/auth/douyin/status")]);
+  const results = await Promise.allSettled([api("/jobs?limit=500"), api("/reports?limit=500"), api("/auth/platforms")]);
   if (results[0].status === "fulfilled") state.jobs = results[0].value.jobs;
   if (results[1].status === "fulfilled") {state.reports = results[1].value.reports; state.groups = results[1].value.groups || [];}
-  if (results[2].status === "fulfilled") state.auth = results[2].value;
+  if (results[2].status === "fulfilled") {state.auth = results[2].value; state.authPlatforms = results[2].value.platforms || [];}
   const previousById = new Map(previousJobs.map((job) => [job.id, job]));
   state.jobs.forEach((job) => {
     const previous = previousById.get(job.id);
@@ -510,44 +532,245 @@ accountDialog.addEventListener("close", () => {
   $("account-toggle").setAttribute("aria-expanded", "false");
   $("account-toggle").focus();
 });
-for (const [id, action] of [["login-start", "start"], ["login-logout", "logout"]]) {
-  $(id).addEventListener("click", async () => {
-    if (action === "logout") {
-      accountDialog.close();
-      logoutDialog.showModal();
-      $("logout-cancel").focus();
-      return;
-    }
-    $(id).disabled = true;
-    try {state.auth = await api(`/auth/douyin/${action}`, {method: "POST"}); renderAuth();}
-    catch (error) {state.auth = {...(state.auth || {}), state: "error", message: error.message, logged_in: Boolean(state.auth?.logged_in)}; renderAuth();}
-    finally {if (!(action === "start" && ["starting", "waiting_qr"].includes(state.auth?.state))) $(id).disabled = false;}
-  });
+function upsertAuthPlatform(entry) {
+  const index = state.authPlatforms.findIndex((item) => item.platform === entry.platform);
+  if (index >= 0) state.authPlatforms[index] = entry;
+  else state.authPlatforms.push(entry);
 }
+
+// 四个平台共用一套连接/退出交互，登录进度由既有的 3 秒轮询自动刷新。
+$("account-platforms").addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-auth-action]");
+  if (!button || button.disabled || button.dataset.authAction === "waiting") return;
+  const action = button.dataset.authAction;
+  const platform = button.dataset.authPlatform;
+  if (action === "logout") {
+    state.logoutPlatform = platform;
+    const label = state.authPlatforms.find((item) => item.platform === platform)?.label || "该平台";
+    $("logout-heading").textContent = `退出${label}登录？`;
+    $("logout-description").textContent = `将移除本机保存的${label}登录信息。下次读取${label}视频前，需要重新连接。`;
+    accountDialog.close();
+    logoutDialog.showModal();
+    $("logout-cancel").focus();
+    return;
+  }
+  button.disabled = true;
+  try {
+    upsertAuthPlatform(await api(`/auth/${platform}/start`, {method: "POST"}));
+  } catch (error) {
+    const entry = state.authPlatforms.find((item) => item.platform === platform);
+    if (entry) upsertAuthPlatform({...entry, state: "error", message: error.message});
+  }
+  renderAuth();
+});
 $("logout-cancel").addEventListener("click", () => logoutDialog.close());
 $("logout-confirm").addEventListener("click", async () => {
+  const platform = state.logoutPlatform;
   const confirmButton = $("logout-confirm");
+  if (!platform) {logoutDialog.close(); return;}
   confirmButton.disabled = true;
   $("logout-cancel").disabled = true;
   confirmButton.textContent = "正在退出…";
   try {
-    state.auth = await api("/auth/douyin/logout", {method: "POST"});
+    upsertAuthPlatform(await api(`/auth/${platform}/logout`, {method: "POST"}));
     renderAuth();
     logoutDialog.close();
   } catch (error) {
+    const entry = state.authPlatforms.find((item) => item.platform === platform);
+    if (entry) upsertAuthPlatform({...entry, state: "error", message: error.message});
     logoutDialog.close();
-    state.auth = {...(state.auth || {}), state: "error", message: error.message};
     renderAuth();
   } finally {
     confirmButton.disabled = false;
     $("logout-cancel").disabled = false;
     confirmButton.textContent = "退出登录";
+    state.logoutPlatform = "";
   }
 });
 logoutDialog.addEventListener("cancel", event => {
   if ($("logout-confirm").disabled) event.preventDefault();
 });
-$("login-qr").addEventListener("error", () => {$("login-qr").hidden = true; delete $("login-qr").dataset.session; $("account-message").textContent = "二维码暂未就绪，正在重新读取…";});
+$("login-qr").addEventListener("error", () => {
+  $("login-qr").hidden = true;
+  delete $("login-qr").dataset.session;
+  $("qr-hint").textContent = "二维码暂未就绪，正在重新读取…";
+});
+
+// ---------------------------------------------------------------- 收藏夹手动勾选
+const favoritesDialog = $("favorites-dialog");
+
+function renderFavoritesPlatforms() {
+  $("favorites-platforms").innerHTML = (state.authPlatforms || []).map((entry) => {
+    const selected = state.favorites.platform === entry.platform;
+    const caption = entry.logged_in ? "" : " · 未连接";
+    return `<button type="button" class="favorites-chip${selected ? " is-active" : ""}" data-fav-platform="${entry.platform}" ${entry.logged_in ? "" : "disabled"}>${escape(entry.label + caption)}</button>`;
+  }).join("");
+}
+
+function renderFavoritesFolders() {
+  const select = $("favorites-folder");
+  const folders = state.favorites.folders;
+  if (!folders.length) {
+    select.innerHTML = '<option value="">暂无收藏夹</option>';
+    select.disabled = true;
+    return;
+  }
+  select.disabled = false;
+  select.innerHTML = folders.map((folder) => {
+    const count = folder.count == null ? "" : `（${folder.count}）`;
+    return `<option value="${escape(folder.id)}">${escape(folder.title + count)}</option>`;
+  }).join("");
+  if (folders.some((folder) => folder.id === state.favorites.folderId)) {
+    select.value = state.favorites.folderId;
+  } else {
+    state.favorites.folderId = folders[0].id;
+    select.value = folders[0].id;
+  }
+}
+
+function renderFavoritesItems() {
+  const items = state.favorites.items;
+  $("favorites-grid").innerHTML = items.length ? items.map((item) => {
+    const checked = state.favorites.selected.has(item.url);
+    const duration = item.duration_sec
+      ? ` · ${Math.floor(item.duration_sec / 60)}:${String(item.duration_sec % 60).padStart(2, "0")}`
+      : "";
+    const cover = item.cover
+      ? `<img src="${escape(item.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
+      : "";
+    return `<label class="favorite-card${checked ? " is-selected" : ""}">
+      <input type="checkbox" data-fav-url="${escape(item.url)}" ${checked ? "checked" : ""}>
+      <span class="favorite-cover">${cover}<span class="favorite-cover-fallback">视频</span></span>
+      <span class="favorite-copy"><strong>${escape(item.title)}</strong><small>${escape(item.author || platforms[item.platform] || "")}${duration}</small></span>
+    </label>`;
+  }).join("") : '<p class="empty">该收藏夹暂无可读取的视频。</p>';
+  const count = state.favorites.selected.size;
+  $("favorites-count").textContent = `已选 ${count} 个视频`;
+  $("favorites-analyze").disabled = count === 0 || state.favorites.loading;
+}
+
+async function loadFavoritesFolders(platform, keepFolder = "") {
+  if (!platform) return;
+  state.favorites.loading = true;
+  notice("favorites-feedback", "正在读取收藏夹…");
+  try {
+    const result = await api(`/favorites/${platform}/folders`);
+    state.favorites.folders = result.folders || [];
+    state.favorites.folderId = "";
+    state.favorites.items = [];
+    state.favorites.selected.clear();
+    renderFavoritesFolders();
+    if (keepFolder && state.favorites.folders.some((folder) => folder.id === keepFolder)) {
+      state.favorites.folderId = keepFolder;
+      $("favorites-folder").value = keepFolder;
+    }
+    renderFavoritesItems();
+    notice("favorites-feedback", (result.warnings || []).join("；"));
+    if (state.favorites.folderId) await loadFavoritesItems();
+  } catch (error) {
+    state.favorites.folders = [];
+    state.favorites.items = [];
+    state.favorites.folderId = "";
+    renderFavoritesFolders();
+    renderFavoritesItems();
+    notice("favorites-feedback", error.message, true);
+  } finally {
+    state.favorites.loading = false;
+    $("favorites-analyze").disabled = state.favorites.selected.size === 0;
+  }
+}
+
+async function loadFavoritesItems() {
+  const {platform, folderId} = state.favorites;
+  if (!platform || !folderId) return;
+  state.favorites.loading = true;
+  $("favorites-grid").innerHTML = '<p class="empty">正在读取收藏内容…</p>';
+  try {
+    const result = await api(`/favorites/${platform}/folders/${encodeURIComponent(folderId)}/items?limit=60`);
+    state.favorites.items = result.items || [];
+    state.favorites.selected.clear();
+    notice("favorites-feedback", (result.warnings || []).join("；"));
+  } catch (error) {
+    state.favorites.items = [];
+    notice("favorites-feedback", error.message, true);
+  } finally {
+    state.favorites.loading = false;
+    renderFavoritesItems();
+  }
+}
+
+function openFavorites() {
+  const connected = (state.authPlatforms || []).filter((entry) => entry.logged_in);
+  if (!connected.length) {
+    notice("service-error", "请先在「账号连接」中登录至少一个平台，再从收藏夹选择视频。", true);
+    if (!accountDialog.open) accountDialog.showModal();
+    $("account-toggle").setAttribute("aria-expanded", "true");
+    return;
+  }
+  const target = connected.some((entry) => entry.platform === state.favorites.platform)
+    ? state.favorites.platform : connected[0].platform;
+  if (target !== state.favorites.platform) {
+    state.favorites = {platform: target, folders: [], folderId: "", items: [], selected: new Set(), loading: false};
+  }
+  renderFavoritesPlatforms();
+  favoritesDialog.showModal();
+  $("favorites-heading").focus();
+  if (!state.favorites.folders.length) loadFavoritesFolders(target);
+  else {renderFavoritesFolders(); renderFavoritesItems();}
+}
+
+$("favorites-open").addEventListener("click", openFavorites);
+$("favorites-entry").addEventListener("click", () => {accountDialog.close(); openFavorites();});
+$("favorites-close").addEventListener("click", () => favoritesDialog.close());
+$("favorites-platforms").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-fav-platform]");
+  if (!button || button.disabled || button.dataset.favPlatform === state.favorites.platform) return;
+  state.favorites = {platform: button.dataset.favPlatform, folders: [], folderId: "", items: [], selected: new Set(), loading: false};
+  renderFavoritesPlatforms();
+  loadFavoritesFolders(state.favorites.platform);
+});
+$("favorites-folder").addEventListener("change", (event) => {
+  state.favorites.folderId = event.target.value;
+  loadFavoritesItems();
+});
+$("favorites-refresh").addEventListener("click", () => {
+  const current = state.favorites.folderId;
+  loadFavoritesFolders(state.favorites.platform, current);
+});
+$("favorites-grid").addEventListener("change", (event) => {
+  const input = event.target.closest("input[data-fav-url]");
+  if (!input) return;
+  if (input.checked) state.favorites.selected.add(input.dataset.favUrl);
+  else state.favorites.selected.delete(input.dataset.favUrl);
+  input.closest(".favorite-card")?.classList.toggle("is-selected", input.checked);
+  const count = state.favorites.selected.size;
+  $("favorites-count").textContent = `已选 ${count} 个视频`;
+  $("favorites-analyze").disabled = count === 0 || state.favorites.loading;
+});
+$("favorites-analyze").addEventListener("click", async () => {
+  const button = $("favorites-analyze");
+  const urls = Array.from(state.favorites.selected);
+  if (!urls.length) return;
+  button.disabled = true;
+  button.textContent = "正在加入队列…";
+  try {
+    const result = await api("/favorites/analyze", {
+      method: "POST",
+      body: JSON.stringify({urls, analysis_goal: ($("analysis-goal")?.value || "").trim()})
+    });
+    state.favorites.selected.clear();
+    favoritesDialog.close();
+    showQueue(true);
+    notice("job-feedback", `已加入 ${result.accepted.length} 个视频，开始分析。`);
+    refresh();
+  } catch (error) {
+    notice("favorites-feedback", error.message, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "分析所选";
+    renderFavoritesItems();
+  }
+});
 window.addEventListener("hashchange", route);
 document.addEventListener("visibilitychange", () => {if (!document.hidden) refresh();});
 route();
@@ -614,3 +837,74 @@ $("topic-summary").addEventListener("click", (event) => {
   document.body.append(anchor); anchor.click(); anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 });
+
+/* ---------------------------------------------------------------- 额度钱包 */
+const walletDialog = $("wallet-panel");
+let walletAmount = 200;
+
+async function loadWallet() {
+  try {
+    const data = await api("/wallet");
+    const w = data.wallet;
+    $("wallet-badge").textContent = `${Number(w.available).toFixed(2)} 点`;
+    $("wb-available").textContent = Number(w.available).toFixed(2);
+    $("wb-frozen").textContent = Number(w.frozen).toFixed(2);
+    $("wb-spent").textContent = Number(w.lifetime_spent).toFixed(2);
+    // 余额不足时标红提示
+    $("wallet-badge").classList.toggle("is-low", Number(w.available) < 80);
+    const ledger = data.ledger || [];
+    const kindMap = {freeze: "冻结", settle: "结算", refund: "退还", topup: "充值"};
+    $("wallet-ledger-list").innerHTML = ledger.length
+      ? `<div class="ledger-head"><span>类型</span><span>点数</span><span>时间</span></div>` +
+        ledger.slice(0, 12).map((item) => {
+          const sign = item.amount >= 0 ? "+" : "";
+          const cls = item.amount >= 0 ? "in" : "out";
+          const d = new Date(item.created_at);
+          const ts = `${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`;
+          return `<div class="ledger-row"><span class="ledger-kind">${kindMap[item.kind] || item.kind}</span><span class="ledger-amt ${cls}">${sign}${Number(item.amount).toFixed(2)}</span><span class="ledger-time">${ts}</span></div>`;
+        }).join("")
+      : '<p class="empty">暂无流水</p>';
+  } catch (error) {
+    $("wallet-badge").textContent = "读取失败";
+    console.warn("钱包读取失败", error);
+  }
+}
+
+$("wallet-toggle")?.addEventListener("click", () => {
+  walletDialog.showModal();
+  $("wallet-toggle").setAttribute("aria-expanded", "true");
+  loadWallet();
+});
+$("wallet-close")?.addEventListener("click", () => {
+  walletDialog.close();
+  $("wallet-toggle").setAttribute("aria-expanded", "false");
+});
+walletDialog?.addEventListener("click", (event) => {
+  if (event.target === walletDialog) walletDialog.close();
+});
+document.querySelectorAll(".topup-plan").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".topup-plan").forEach((b) => b.classList.remove("is-on"));
+    btn.classList.add("is-on");
+    walletAmount = Number(btn.dataset.amount);
+  });
+});
+$("topup-confirm")?.addEventListener("click", async () => {
+  const btn = $("topup-confirm");
+  btn.disabled = true; btn.textContent = "充值中…";
+  try {
+    await api("/wallet/topup", {method: "POST", body: JSON.stringify({amount: walletAmount, method: "demo"})});
+    await loadWallet();
+    notice("wallet-feedback", `已充值 ${walletAmount} 点`);
+  } catch (error) {
+    notice("wallet-feedback", error.message, true);
+  } finally {
+    btn.disabled = false; btn.textContent = "确认充值";
+  }
+});
+
+// 提交任务后刷新余额（冻结会变化）
+const origFormSubmit = $("import-form")?.onsubmit;
+document.addEventListener("job:created", loadWallet);
+document.addEventListener("DOMContentLoaded", loadWallet);
+if (document.readyState !== "loading") loadWallet();
