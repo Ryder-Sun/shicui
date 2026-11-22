@@ -56,6 +56,11 @@ def _video_html(meta: dict, cover_path, run_dir=None) -> str:
             local_src = ""
     playable_src = local_src or source_url
     src = f' src="{_e(playable_src)}"' if playable_src.startswith(("https://", "http://")) or local_src else ""
+    if not src:
+        # 纯字幕导入没有可播放媒体：给出说明而不是一个空的黑框
+        return ('<div class="video-stage is-failed">'
+                '<p class="no-media-hint">本次导入不含视频或音频，'
+                '可以直接阅读下方的章节、观点与原文。</p></div>')
     return f'<div class="video-stage">{cover_html}<video class="source-video" controls playsinline preload="metadata"{poster}{src} aria-label="原视频播放器"></video></div>'
 
 
@@ -97,12 +102,20 @@ def _ensure_analysis(meta, analysis, transcript):
     return normalized
 
 
+def _fmt_time(sec) -> str:
+    """秒 → 0:00 / 1:02:03。"""
+    if sec is None:
+        return ""
+    sec = int(sec)
+    hours, minutes, seconds = sec // 3600, sec % 3600 // 60, sec % 60
+    return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
+
+
 def _section(index: str, title: str, body: str, note: str = "") -> str:
+    """统一的章节壳：标题 + 右侧注记 + 正文。"""
     if not body.strip():
         return ""
-    if index in {"summary", "points", "mindmap", "transcript"}:
-        return f'<section id="{_e(index)}" aria-label="{_e(title)}">{body}</section>'
-    note_html = f'<div class="section-note">{_e(note)}</div>' if note else ""
+    note_html = f'<span class="section-note">{_e(note)}</span>' if note else ""
     return (f'<section id="{_e(index)}"><div class="section-head">'
             f'<h2>{_e(title)}</h2>{note_html}</div>{body}</section>')
 
@@ -116,15 +129,15 @@ def _summary_html(analysis: dict, knowledge: dict) -> str:
         claim = str(item.get("claim") or item.get("detail") or "").strip()
         if claim and claim not in insights:
             insights.append(claim)
+    body = f'<p class="lede">{_e(one_liner)}</p>'
+    if insights:
+        items = "".join(f'<li>{_e(item)}</li>' for item in insights)
+        body += f'<div class="takeaways"><h3>可带走的洞察</h3><ol>{items}</ol></div>'
     tags = "".join(f'<span class="tag">{_e(tag)}</span>' for tag in analysis.get("tags", []))
-    tags_html = f'<div class="tags">{tags}</div>' if tags else ""
-    thesis_html = f'<p class="summary-thesis">{_e(thesis)}</p>' if thesis and thesis != one_liner else ""
-    insights_html = "".join(f'<li>{_e(item)}</li>' for item in insights)
-    insights_block = f'<div class="summary-insights"><h3>可带走的洞察</h3><ul>{insights_html}</ul></div>' if insights_html else ""
+    if tags:
+        body += f'<div class="tags">{tags}</div>'
     goal = analysis.get("analysis_goal")
-    goal_html = f'<p class="reading-goal"><strong>阅读目标：</strong>{_e(goal)}</p>' if goal else ""
-    body = goal_html + f'<div class="summary"><div class="summary-block"><p>{_e(one_liner)}</p>{thesis_html}{tags_html}</div>{insights_block}</div>'
-    return _section("summary", "核心概括", body)
+    return _section("summary", "核心概括", body, note=f"阅读目标：{goal}" if goal else "")
 
 
 def _knowledge_parts(knowledge: dict):
@@ -169,81 +182,169 @@ def _evidence_segment(evidence: dict, segments: list):
     return None, "原文未定位"
 
 
-def _points_html(knowledge: dict, legacy_points: list, segments=None) -> str:
+def _evidence_sentence(evidence: dict, sentences: list):
+    """把引文定位到句级（比 30 秒块更准）。
+
+    整段引文落在单句内才算命中；跨句引用退回块级定位，避免给出错误的时间点。
+    """
+    quote = _quote_key(evidence.get("quote"))
+    if not quote or evidence.get("kind") == "comment":
+        return None, "原文未定位"
+    matches = [row for row in sentences if row.get("sec") is not None and quote in _quote_key(row["text"])]
+    if len(matches) == 1:
+        return matches[0], ""
+    if len(matches) > 1:
+        sec = _time_sec(evidence.get("time"))
+        timed = [row for row in matches if sec is not None and abs(row["sec"] - sec) < 30]
+        if len(timed) >= 1:
+            return timed[0], ""
+        return None, "原文多处出现"
+    return None, ""  # 交回块级定位
+
+
+def _points_html(knowledge: dict, legacy_points: list, segments=None, sentences=None) -> str:
     viewpoints, evidence_by_id = _knowledge_parts(knowledge)
     if not viewpoints:
         viewpoints = [{"title": item.get("title"), "claim": item.get("detail"), "evidence_ids": []} for item in legacy_points]
     rows = []
-    for item in viewpoints:
+    for index, item in enumerate(viewpoints, 1):
         proofs = []
+        first_seek = None
         for evidence_id in item.get("evidence_ids", [])[:2]:
             evidence = evidence_by_id.get(evidence_id)
             if not evidence:
                 continue
             quote = _e(evidence.get("quote"))
-            segment, status = _evidence_segment(evidence, segments or [])
-            if segment:
-                label = f'回查原文 · {segment["time"]}' if segment["time"] else "回查原文"
-                link = f'<a class="time" href="#{segment["id"]}">{_e(label)}</a>'
-                if segment["sec"] is not None:
-                    link += f' <button class="seek-video" type="button" data-seek="{segment["sec"]}" aria-label="视频定位到 {_e(segment["time"])}">视频定位</button>'
+            # 先试句级定位（更准），落不到单句再退回块级
+            hit, status = _evidence_sentence(evidence, sentences or [])
+            if hit is None and status == "":
+                hit, status = _evidence_segment(evidence, segments or [])
+            if hit is not None and hit.get("sec") is not None:
+                if first_seek is None:
+                    first_seek = hit["sec"]
+                at = _fmt_time(hit["sec"])
+                proofs.append(
+                    f'<button type="button" class="proof" data-seek="{hit["sec"]}"'
+                    f' aria-label="播放到 {_e(at)} 核对原文">'
+                    f'<span class="proof-mark">原文 · {_e(at)}</span>'
+                    f'<span class="proof-quote">{quote}</span></button>'
+                )
+            elif hit is not None:
+                # 匹配到了原文，但该段没有时间戳：可读不可跳，诚实标注
+                proofs.append(
+                    f'<div class="proof is-orphan">'
+                    f'<span class="proof-mark muted">原文 · 无时间戳</span>'
+                    f'<span class="proof-quote">{quote}</span></div>'
+                )
             else:
-                link = f'<span class="evidence-status">{status}</span>'
-            proofs.append(f'<div class="proof-item">{link}<span class="proof-quote">{quote}</span></div>')
-        proof_html = '<div class="claim-proof">' + "".join(proofs) + '</div>' if proofs else ""
-        rows.append(f'<article class="claim-row"><h3>{_e(item.get("title") or "核心观点")}</h3><p class="claim-text">{_e(item.get("claim"))}</p>{proof_html}</article>')
-    return _section("points", "核心观点", "".join(rows))
+                proofs.append(
+                    f'<div class="proof is-orphan">'
+                    f'<span class="proof-mark muted">{_e(status)}</span>'
+                    f'<span class="proof-quote">{quote}</span></div>'
+                )
+        proof_html = "".join(proofs)
+        jump = (f'<button type="button" class="jump" data-seek="{first_seek}">'
+                f'{_e(_fmt_time(first_seek))} 播放</button>') if first_seek is not None else ""
+        rows.append(
+            f'<article class="claim">'
+            f'<div class="claim-head"><span class="claim-no">{index:02d}</span>'
+            f'<h3>{_e(item.get("title") or "核心观点")}</h3>{jump}</div>'
+            f'<p class="claim-text">{_e(item.get("claim"))}</p>'
+            f'{proof_html}</article>'
+        )
+    return _section("points", "核心观点", '<div class="claims">' + "".join(rows) + '</div>',
+                    note="点引文可跳到对应画面")
 
 
-def _timeline_html(knowledge: dict, structure: list, duration, available=None) -> str:
-    items = knowledge.get("timeline") or structure
-    blocks = []
-    for item in items:
-        summary = str(item.get("summary") or item.get("title") or "")
-        if not summary:
-            continue
-        start = item.get("start") or item.get("range") or ""
-        end = item.get("end") or ""
-        range_text = f"{start} 至 {end}" if start and end and start != end else start
-        anchor = _time_anchor(start, available)
-        time_html = f'<a class="timeline-range" href="{anchor}">{_e(range_text)}</a>' if range_text else ""
-        title = item.get("title") or item.get("purpose") or ""
-        title_html = f'<h3 class="timeline-title">{_e(title)}</h3>' if title and title != summary else ""
-        blocks.append(f'<article class="timeline-item">{time_html}{title_html}<div class="timeline-conclusion">{_e(summary)}</div></article>')
-    body = ('<div class="timeline-wrap"><button class="timeline-scroll" type="button" data-direction="left" aria-label="时间轴向左滚动">←</button>'
-            '<div class="timeline">' + "".join(blocks) + '</div>'
-            '<button class="timeline-scroll" type="button" data-direction="right" aria-label="时间轴向右滚动">→</button></div>') if blocks else ""
-    return _section("timeline", "关键点时间轴", body)
-
-
-def _chapters_html(knowledge: dict, structure: list, available) -> str:
+def _chapter_items(knowledge: dict, structure: list) -> list:
+    """把时间轴整理成可点击章节：{sec, time, title, summary}。"""
     items = knowledge.get("timeline") or structure
     rows = []
     for item in items:
+        summary = str(item.get("summary") or "")
         start = item.get("start") or item.get("range") or ""
-        end = item.get("end") or ""
         title = item.get("title") or item.get("purpose") or ""
         if title in ("未知", "内容片段") or re.fullmatch(r"片段\d+", title):
             title = ""
-        summary = item.get("summary") or ""
-        if not title and not summary:
+        if not summary and not title:
             continue
-        time = f"{start} 至 {end}" if start and end and start != end else start
-        time_html = f'<a class="time" href="{_time_anchor(start, available)}">{_e(time)}</a>' if time else ""
-        title_html = f'<h3>{_e(title)}</h3>' if title else ""
-        rows.append(f'<article class="chapter">{time_html}{title_html}<p>{_e(summary)}</p></article>')
-    return _section("chapters", "视频结构总览", '<div class="chapters">' + "".join(rows) + '</div>' if rows else "")
+        sec = _time_sec(start)
+        rows.append({
+            "sec": sec,
+            "time": start,
+            "title": title or _one_sentence(summary, 22),
+            "summary": summary,
+        })
+    return rows
+
+
+def _chapters_html(knowledge: dict, structure: list) -> str:
+    rows = []
+    for index, item in enumerate(_chapter_items(knowledge, structure), 1):
+        seek = f' data-seek="{item["sec"]}"' if item["sec"] is not None else ""
+        rows.append(
+            f'<button type="button" class="chapter" id="ch-{index}"{seek}>'
+            f'<span class="chapter-no">{index:02d}</span>'
+            f'<span class="chapter-time">{_e(item["time"])}</span>'
+            f'<span class="chapter-body"><strong>{_e(item["title"])}</strong>'
+            f'<span class="chapter-sum">{_e(item["summary"])}</span></span>'
+            f'</button>'
+        )
+    if not rows:
+        return ""
+    return _section("chapters", "章节大纲", '<div class="chapters">' + "".join(rows) + '</div>',
+                    note="点任一章跳到该段")
+
+
+def _side_toc_html(knowledge: dict, structure: list) -> str:
+    """左栏的紧凑章节目录：既填满侧栏，也提供快速定位。"""
+    items = _chapter_items(knowledge, structure)
+    if not items:
+        return ""
+    rows = []
+    for index, item in enumerate(items, 1):
+        seek = f' data-seek="{item["sec"]}"' if item["sec"] is not None else ""
+        rows.append(
+            f'<button type="button" class="toc-item" data-toc="{index}"{seek}>'
+            f'<span class="toc-time">{_e(item["time"])}</span>'
+            f'<span class="toc-title">{_e(item["title"])}</span></button>'
+        )
+    return (f'<nav class="side-toc" aria-label="章节快速定位"><span class="toc-label">章节 · {len(items)}</span>'
+            + "".join(rows) + '</nav>')
+
+
+def _progress_html(knowledge: dict, structure: list, duration) -> str:
+    """顶部章节进度条：按时间比例分段，点击跳转。"""
+    items = _chapter_items(knowledge, structure)
+    if not items or not duration:
+        return ""
+    total = float(duration) or 0
+    if total <= 0:
+        return ""
+    bars = []
+    for index, item in enumerate(items):
+        sec = item["sec"] or 0
+        nxt = items[index + 1]["sec"] if index + 1 < len(items) else total
+        width = max(1.0, (float(nxt or total) - sec) / total * 100)
+        bars.append(
+            f'<button type="button" class="prog-seg" data-seek="{sec}" style="flex:{width:.3f}"'
+            f' title="{_e(item["time"])} {_e(item["title"])}" aria-label="跳到 {_e(item["time"])} {_e(item["title"])}"></button>'
+        )
+    return f'<div class="progress-bar" role="group" aria-label="章节进度">{"".join(bars)}</div>'
 
 
 def _structured_html(analysis: dict, knowledge: dict) -> str:
+    one_liner = str(analysis.get("one_liner") or "").strip()
     values = [("主张", knowledge.get("core_thesis")), ("结论", analysis.get("conclusion"))]
     blocks = []
     for label, value in values:
         if not value:
             continue
         value = re.sub(r"^作者最终落点\s*[:：]\s*", "", str(value)).strip()
+        if not value or value == one_liner:
+            continue  # 与核心概括重复，不再罗列一遍
         blocks.append(f'<div><h3>{label}</h3><p>{_e(value)}</p></div>')
-    return _section("structured", "结构化摘要", '<div class="structured-summary">' + "".join(blocks) + '</div>' if blocks else "")
+    return _section("structured", "结构化摘要", '<div class="structured">' + "".join(blocks) + '</div>' if blocks else "")
 
 
 
@@ -341,21 +442,101 @@ def _mindmap_html(md_text: str) -> str:
     root = _parse_mindmap(md_text)
     if not root:
         return ""
-    return f'<div class="mindmap-shell">{_mindmap_svg(root)}<details class="mm-a11y"><summary>展开文本结构</summary><pre>{_e(_mindmap_text(root))}</pre></details></div>'
+    return (f'<div class="mindmap-shell">{_mindmap_svg(root)}<details class="mm-a11y">'
+            f'<summary>展开文本结构</summary><pre>{_e(_mindmap_text(root))}</pre></details></div>'
+            f'<p class="mindmap-hint">可横向拖动查看完整分支</p>')
 
 
 
+
+
+_SENTENCE_END = "。！？；!?;…"
+
+
+def _split_sentences(text: str, max_len: int = 120) -> list:
+    """把 ASR 长块切成句子，过短的并入前句，过长的再按逗号切。"""
+    text = str(text or "").strip()
+    if not text:
+        return []
+    parts, buf = [], ""
+    for char in text:
+        buf += char
+        if char in _SENTENCE_END:
+            parts.append(buf.strip())
+            buf = ""
+    if buf.strip():
+        parts.append(buf.strip())
+    merged = []
+    for part in parts:
+        if merged and len(part) < 12:
+            merged[-1] += part
+        else:
+            merged.append(part)
+    # 单句过长时按逗号二次切分，保证每行可读
+    out = []
+    for part in merged:
+        if len(part) <= max_len:
+            out.append(part)
+            continue
+        chunk = ""
+        for piece in re.split(r"(?<=[，、：,])", part):
+            if len(chunk) + len(piece) > max_len and chunk:
+                out.append(chunk.strip())
+                chunk = piece
+            else:
+                chunk += piece
+        if chunk.strip():
+            out.append(chunk.strip())
+    return [item for item in out if item]
+
+
+def _transcript_sentences(transcript: str) -> list:
+    """句级切分 + 块内按字数插值出句级时间，用于精确 seek。"""
+    segments = _transcript_segments(transcript)
+    rows = []
+    for index, segment in enumerate(segments):
+        start = segment.get("sec")
+        raw = segment.get("text") or ""
+        sentences = _split_sentences(raw)
+        if not sentences:
+            continue
+        if start is None:
+            for sentence in sentences:
+                rows.append({"text": sentence, "sec": None, "time": "", "is_head": False})
+            continue
+        nxt = None
+        if index + 1 < len(segments) and segments[index + 1].get("sec") is not None:
+            nxt = segments[index + 1]["sec"]
+        span = (nxt - start) if (nxt is not None and nxt > start) else 30
+        total_chars = sum(len(item) for item in sentences) or 1
+        cursor = 0
+        for offset, sentence in enumerate(sentences):
+            ratio = cursor / total_chars
+            sec = int(start + ratio * span)
+            rows.append({
+                "text": sentence,
+                "sec": sec,
+                "time": _fmt_time(sec),
+                "is_head": offset == 0,
+            })
+            cursor += len(sentence)
+    return rows
 
 
 def _transcript_html(transcript: str) -> str:
     if not transcript.strip():
         return ""
-    out = []
-    for segment in _transcript_segments(transcript):
-        timestamp = f'<span class="ts">{_e(segment["time"])}</span>' if segment["time"] else ""
-        out.append(f'<p id="{segment["id"]}" tabindex="-1">{timestamp}{_e(segment["text"])}</p>')
-    body = "".join(out)
-    return _section("transcript", "原文回查", f'<div class="transcript">{body}</div>')
+    rows = []
+    for row in _transcript_sentences(transcript):
+        seek = f' data-seek="{row["sec"]}"' if row["sec"] is not None else ""
+        stamp = (f'<span class="ts">{_e(row["time"])}</span>' if row["is_head"]
+                 else '<span class="ts ts-dot" aria-hidden="true">·</span>')
+        rows.append(f'<button type="button" class="line"{seek}>{stamp}{_e(row["text"])}</button>')
+    if not rows:
+        return ""
+    body = (f'<details class="transcript-wrap"><summary>展开全文 · 共 {len(rows)} 句</summary>'
+            f'<div class="transcript">{"".join(rows)}</div></details>')
+    return _section("transcript", "原文回查", body, note="点任一句跳到该处")
 
 
 def render_report(meta, analysis, transcript, comments, cover_path, run_dir, models) -> Path:
@@ -370,7 +551,7 @@ def render_report(meta, analysis, transcript, comments, cover_path, run_dir, mod
         dur_s = "时长未记录"
     available = {_time_sec(match.group(1)) for match in re.finditer(r"^[ \t]*\[((?:\d+:)?\d+:\d{2})\]", transcript or "", re.M)}
     source_url = str(meta.get("source_url") or "")
-    source_link = f'<a href="{_e(source_url)}" target="_blank" rel="noopener noreferrer">查看原视频 ↗</a>' if source_url.startswith(("https://", "http://")) else ""
+    source_link = f'<a class="source-link" href="{_e(source_url)}" target="_blank" rel="noopener noreferrer">查看原视频 ↗</a>' if source_url.startswith(("https://", "http://")) else ""
     title = meta.get("title") or "无标题"
     display_title = title
     source_title = ""
@@ -387,16 +568,17 @@ def render_report(meta, analysis, transcript, comments, cover_path, run_dir, mod
         "__SOURCE_LINK__": source_link,
         "__COVER__": _cover_html(cover_path),
         "__VIDEO__": _video_html(meta, cover_path, run_dir),
+        "__PROGRESS__": _progress_html(knowledge, analysis.get("structure", []), duration),
+        "__SIDE_TOC__": _side_toc_html(knowledge, analysis.get("structure", [])),
         "__SUMMARY_SECTION__": _summary_html(analysis, knowledge),
-        "__POINTS_SECTION__": _points_html(knowledge, analysis.get("core_points", []), _transcript_segments(transcript)),
-        "__TIMELINE_SECTION__": _timeline_html(knowledge, analysis.get("structure", []), duration, available),
-        "__MINDMAP_SECTION__": _section("mindmap", "思维导图", _mindmap_html(analysis.get("mindmap_md", ""))),
         "__STRUCTURED_SECTION__": _structured_html(analysis, knowledge),
+        "__CHAPTERS_SECTION__": _chapters_html(knowledge, analysis.get("structure", [])),
+        "__POINTS_SECTION__": _points_html(knowledge, analysis.get("core_points", []), _transcript_segments(transcript), _transcript_sentences(transcript)),
+        "__MINDMAP_SECTION__": _section("mindmap", "思维导图", _mindmap_html(analysis.get("mindmap_md", ""))),
         "__TRANSCRIPT_SECTION__": _transcript_html(transcript),
+        "__FOOTER_META__": _e(f"{PLATFORM_LABEL.get(meta.get('platform'), '视频')} · 由视萃生成 · 观点与原文均可回查"),
         "__REPORT_EXPORTS__": "",
     }
-    sections = [("summary", "核心概括", "__SUMMARY_SECTION__"), ("timeline", "时间轴", "__TIMELINE_SECTION__"), ("points", "核心观点", "__POINTS_SECTION__"), ("mindmap", "思维导图", "__MINDMAP_SECTION__"), ("structured", "结构化摘要", "__STRUCTURED_SECTION__"), ("transcript", "原文回查", "__TRANSCRIPT_SECTION__")]
-    replacements["__TOC__"] = "".join(f'<a href="#{section_id}">{label}</a>' for section_id, label, key in sections if replacements[key])
     # Substitute once so source text containing template tokens remains literal.
     html_out = re.sub("|".join(re.escape(key) for key in replacements), lambda match: replacements[match.group()], REPORT_TEMPLATE.read_text(encoding="utf-8"))
     out = Path(run_dir) / "report.html"

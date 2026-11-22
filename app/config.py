@@ -45,13 +45,14 @@ ASR_CHUNK_SEC = 30          # qwen-asr ~30s/2048token 上限，保守切段
 ASR_CHUNK_RETRY = 3
 ASR_MIN_CHARS_PER_SEC = 1.0  # 中文口播约 2~4 字/秒，低于 1.0 字/秒视为转写可疑
 
-PLATFORM_LABEL = {"douyin": "抖音", "bilibili": "B站", "xhs": "小红书", "youtube": "YouTube"}
+PLATFORM_LABEL = {"douyin": "抖音", "bilibili": "B站", "xhs": "小红书", "youtube": "YouTube", "local": "本地"}
 
 PLATFORM_COLOR = {
     "douyin": "#FE2C55",
     "bilibili": "#00AEEC",
     "xhs": "#FF2442",
     "youtube": "#D94336",
+    "local": "#14110F",
 }
 
 
@@ -136,7 +137,16 @@ def ffprobe_path() -> str:
 CREDITS_PER_1K_TOKENS = 0.5      # 每 1000 token = 0.5 点（=0.05 元）
 CREDITS_PER_ASR_MINUTE = 1.0     # 每 60 秒音频 = 1 点（=0.1 元）
 FREE_TRIAL_CREDITS = 100         # 首次启动赠送的试用额度
-CREDIT_FREEZE_CAP = 80           # 提交时冻结上限（预估），完成后按实结算多退少补
+
+# 预估模型：按视频时长推算总 token，用于提交前冻结与前端展示。
+# 依据 docs/commercialization/04 的实测规模（12/30/60 分钟），线性拟合：
+#   总 token ≈ 25000 + 1900 × 分钟数
+# 12 分钟 → 47.8k｜30 分钟 → 82k｜60 分钟 → 139k（与 04 文档 §3 表一致）
+ESTIMATE_BASE_TOKENS = 25000
+ESTIMATE_TOKENS_PER_MINUTE = 1900
+ESTIMATE_DEFAULT_MINUTES = 15.0   # 提交链接时尚未解析时长，先用典型值预估
+ESTIMATE_BAND = 0.25              # 预估区间 ±25%，冻结按上限
+MIN_ESTIMATE_MINUTES = 0.5
 
 
 def credits_for_tokens(total_tokens: int) -> float:
@@ -147,6 +157,35 @@ def credits_for_tokens(total_tokens: int) -> float:
 def credits_for_audio(asr_seconds: float) -> float:
     """ASR 音频时长折算点数。"""
     return round(max(0.0, float(asr_seconds or 0)) / 60 * CREDITS_PER_ASR_MINUTE, 2)
+
+
+def estimate_credits(duration_sec: float | None = None) -> dict:
+    """按时长预估一份任务要花多少额度。
+
+    duration_sec 未知（刚提交链接）时用 ESTIMATE_DEFAULT_MINUTES 兜底，
+    并在返回值里标记 confidence，前端据此显示"按典型时长估算"。
+    冻结额取区间上限，避免处理中追冻打扰用户；结算仍按真实用量多退少补。
+    """
+    known = bool(duration_sec and float(duration_sec) > 0)
+    minutes = float(duration_sec) / 60 if known else ESTIMATE_DEFAULT_MINUTES
+    minutes = max(MIN_ESTIMATE_MINUTES, minutes)
+    tokens = int(ESTIMATE_BASE_TOKENS + ESTIMATE_TOKENS_PER_MINUTE * minutes)
+    asr = credits_for_audio(minutes * 60)
+    llm = credits_for_tokens(tokens)
+    total = round(asr + llm, 2)
+    return {
+        "duration_sec": round(float(duration_sec), 1) if known else None,
+        "minutes": round(minutes, 1),
+        "estimated_tokens": tokens,
+        "asr_credits": asr,
+        "llm_credits": llm,
+        "credits": total,
+        "low": round(total * (1 - ESTIMATE_BAND), 1),
+        "high": round(total * (1 + ESTIMATE_BAND), 1),
+        "freeze": round(total * (1 + ESTIMATE_BAND), 1),
+        "confidence": "exact" if known else "assumed",
+    }
+
 
 
 def credits_from_usage(usage: dict) -> dict:

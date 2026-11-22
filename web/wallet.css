@@ -61,3 +61,29 @@
   .wb-main strong{font-size:38px}
   .topup-plans{gap:8px}
 }
+
+/* 计费提示与任务级额度 */
+.credit-hint{
+  margin:10px 0 0;padding:8px 11px;border-left:3px solid #D9452B;background:#F4F1E8;
+  font-size:11.5px;line-height:1.6;color:#6E675E;
+}
+.job-credit{
+  display:inline-flex;align-items:center;gap:5px;
+  border:2px solid #14110F;background:#FDFBF6;padding:1px 7px;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;font-weight:700;color:#14110F;
+  white-space:nowrap;
+}
+.credit-est{color:#9A9388;font-weight:600}
+.credit-details{font-size:11px;color:#6E675E;margin-top:4px}
+.credit-details summary{cursor:pointer;color:#6E675E;list-style:none}
+.credit-details summary::-webkit-details-marker{display:none}
+.credit-details summary::before{content:"＋ ";font-family:ui-monospace,Menlo,monospace;color:#D9452B}
+.credit-details[open] summary::before{content:"－ "}
+.credit-details p{margin:4px 0 0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;line-height:1.6}
+.report-cost{
+  margin-left:auto;border:2px solid #14110F;background:#FDFBF6;box-shadow:2px 2px 0 #14110F;
+  padding:3px 9px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-size:11px;font-weight:700;color:#14110F;white-space:nowrap;
+}
+.report-toolbar{display:flex;align-items:center;gap:12px}
+

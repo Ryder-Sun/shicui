@@ -4,6 +4,10 @@ __pycache__/
 *.pyc
 .DS_Store
 secrets/
+# WorkBuddy 项目数据与本地记忆，不入库
+.workbuddy/
+# 手工备份的模板/文件，不入库
+*.bak
 
 .pytest_cache/
 node_modules/

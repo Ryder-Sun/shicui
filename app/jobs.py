@@ -39,6 +39,31 @@ class EventHub:
                     pass
 
 
+_LOCAL_VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
+_LOCAL_AUDIO_EXT = {".mp3", ".m4a", ".wav", ".aac", ".flac"}
+_LOCAL_SUB_EXT = {".srt", ".vtt"}
+
+
+def _local_inputs(job: dict) -> tuple[Optional[Path], Optional[Path]]:
+    """解析上传任务：source_url 为 ``local://<目录>`` 时从中取音视频与字幕。"""
+    source = str(job.get("source_url") or "")
+    if not source.startswith("local://"):
+        return None, None
+    base = Path(source[len("local://"):])
+    if not base.is_dir():
+        raise RuntimeError("上传目录已不存在，请重新上传文件")
+    video = subtitle = None
+    for path in sorted(base.iterdir()):
+        suffix = path.suffix.lower()
+        if suffix in _LOCAL_SUB_EXT:
+            subtitle = path
+        elif suffix in (_LOCAL_VIDEO_EXT | _LOCAL_AUDIO_EXT):
+            video = path
+    if video is None and subtitle is None:
+        raise RuntimeError("上传目录里没有可用的音视频或字幕文件")
+    return video, subtitle
+
+
 def _redact_error(value: Any) -> str:
     text = str(value or "")
     # Avoid persisting a complete cookie if a third-party exception includes
@@ -120,6 +145,8 @@ class JobManager:
                 return
         self._publish_from_thread({"type": "job.started", "job_id": job_id, "status": "running"})
 
+        reconciled = {"done": False}
+
         def on_event(payload: dict) -> None:
             progress = payload.get("progress")
             update = {"phase": payload.get("phase", "running")}
@@ -132,16 +159,25 @@ class JobManager:
                 if current and current["status"] == "running":
                     self.db.update_job(job_id, **update)
                     self._publish_from_thread({"type": "job.progress", "job_id": job_id, **payload})
+                    # 拿到真实时长后，把提交时的估算冻结校正为实际预估（只做一次）
+                    duration = payload.get("duration_sec")
+                    if duration and not reconciled["done"]:
+                        reconciled["done"] = True
+                        self._reconcile_freeze(job_id, float(duration))
 
         def cancelled() -> bool:
             current = self.db.get_job(job_id)
             return not current or bool(current.get("cancel_requested"))
 
         try:
+            local_file, subtitle_file = _local_inputs(job)
             result = run_pipeline(
                 job["source_text"], event=on_event, cancel_check=cancelled,
                 resume_run_dir=Path(job["run_dir"]) if job.get("run_dir") else None,
                 analysis_goal=job.get("analysis_goal", ""),
+                local_file=local_file, subtitle_file=subtitle_file,
+                # 上传任务的文件在磁盘上被重命名过，标题用用户原始文件名
+                display_title=job.get("source_text") if job.get("source_kind") == "upload" else None,
             )
             with self._control_lock:
                 if cancelled():
@@ -177,6 +213,37 @@ class JobManager:
                 if job.get("library_item_id"):
                     self.db.update_library_item(job["library_item_id"], analysis_status=status)
                 self._publish_from_thread({"type": f"job.{status}", "job_id": job_id, "status": status, "error": error})
+
+    def _reconcile_freeze(self, job_id: str, duration_sec: float) -> None:
+        """真实时长到手后校正冻结额度。
+
+        提交时按时长未知的兜底值估算；这里换成精确估算。追冻失败（余额不足）
+        说明用户负担不起这个视频，直接失败并退款，避免处理完才发现扣不动。
+        """
+        from .config import estimate_credits
+
+        estimate = estimate_credits(duration_sec)
+        job = self.db.get_job(job_id)
+        if not job:
+            return
+        current = float(job.get("credit_frozen") or 0)
+        adjusted = self.db.adjust_freeze(
+            job_id, estimate["freeze"],
+            {"duration_sec": duration_sec, "reason": "duration_known"},
+        )
+        if adjusted is None:
+            self.db.refund_credits(current, job_id, reason="insufficient_for_actual_duration")
+            self.db.update_job(job_id, credit_frozen=0)
+            minutes = int(duration_sec) // 60
+            raise RuntimeError(
+                f"额度不足：该视频 {minutes} 分 {int(duration_sec) % 60:02d} 秒，"
+                f"预计需要 {estimate['low']}–{estimate['high']} 点，请充值后重试"
+            )
+        self.db.update_job(job_id, credit_estimate=estimate["credits"])
+        self._publish_from_thread({
+            "type": "job.estimate", "job_id": job_id,
+            "credit_frozen": adjusted, "estimate": estimate,
+        })
 
     @classmethod
     def _should_auto_retry(cls, job: dict, exc: Exception) -> bool:

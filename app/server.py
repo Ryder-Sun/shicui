@@ -9,6 +9,8 @@ import json
 import html
 import io
 import re
+import shutil
+import uuid
 import zipfile
 import sqlite3
 from urllib.parse import quote
@@ -16,7 +18,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -28,6 +30,7 @@ from .jobs import JobManager
 from .render import render_report, REPORT_TEMPLATE, _cover_html
 from .titles import report_filename, clean_title
 from .skill_export import build_group_skill
+from .report_package import build_report_package
 from .topic_summary import generate_topic_summary
 
 
@@ -36,6 +39,7 @@ class JobCreateRequest(BaseModel):
     text: Optional[str] = Field(default=None, description="一行一个链接的批量文本")
     no_comments: bool = False
     analysis_goal: str = Field(default="", max_length=2000, description="希望从视频中获得什么")
+    duration_sec: Optional[float] = Field(default=None, ge=0, description="已知时长（上传文件时由 ffprobe 得到），用于精确预估额度")
 
 
 class LibrarySyncRequest(BaseModel):
@@ -127,6 +131,8 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    # 浏览器插件以 chrome-extension://<id> 作为来源，放行它才能让悬浮窗直接调本机服务
+    allow_origin_regex=r"^(chrome-extension|moz-extension)://[a-z0-9-]+$",
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -160,6 +166,8 @@ class TopupRequest(BaseModel):
 @app.get("/api/v1/wallet")
 async def get_wallet() -> dict[str, Any]:
     """钱包快照 + 最近流水。"""
+    from .config import estimate_credits
+
     wallet = db.get_wallet()
     return {
         "wallet": wallet,
@@ -167,7 +175,8 @@ async def get_wallet() -> dict[str, Any]:
         "pricing": {
             "credits_per_1k_tokens": 0.5,
             "credits_per_asr_minute": 1.0,
-            "freeze_per_job": 80,
+            "freeze_per_job": estimate_credits()["freeze"],
+            "estimate_default_minutes": 15,
         },
     }
 
@@ -177,6 +186,114 @@ async def topup(payload: TopupRequest) -> dict[str, Any]:
     """充值入账。原型阶段直接入账，生产环境应接支付回调验证后再调用。"""
     balance = db.topup_credits(payload.amount, {"method": payload.method, "source": "api"})
     return {"wallet": db.get_wallet(), "balance": balance}
+
+
+@app.get("/api/v1/credits/estimate")
+async def estimate(duration_sec: Optional[float] = Query(default=None, ge=0)) -> dict[str, Any]:
+    """提交前预估：给定视频时长返回预计消耗区间。
+
+    时长未知时按 ESTIMATE_DEFAULT_MINUTES 兜底，confidence=assumed，
+    前端据此显示「按典型时长估算」，避免把估算值说成确定值。
+    """
+    from .config import estimate_credits
+
+    result = estimate_credits(duration_sec)
+    wallet = db.get_wallet()
+    result["wallet"] = {"available": wallet["available"], "frozen": wallet["frozen"]}
+    result["affordable"] = wallet["available"] >= result["freeze"]
+    return result
+
+
+VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
+AUDIO_SUFFIXES = {".mp3", ".m4a", ".wav", ".aac", ".flac"}
+SUBTITLE_SUFFIXES = {".srt", ".vtt"}
+UPLOAD_MAX_BYTES = 2 * 1024 * 1024 * 1024
+
+
+@app.post("/api/v1/uploads", status_code=202)
+async def upload_job(
+    file: UploadFile = File(..., description="音视频或字幕文件"),
+    subtitle: Optional[UploadFile] = File(default=None, description="可选字幕，提供时跳过 ASR"),
+    analysis_goal: str = Form(default="", description="希望从视频中获得什么"),
+) -> dict[str, Any]:
+    """本地上传入口：平台采集被剥离后，这是用户导入自己素材的唯一通道。
+
+    有字幕就直通转写（零 ASR 成本、句级时间戳），没有则走 ASR。
+    上传即给出按真实时长计算的预估，并按预估上限冻结额度。
+    """
+    from .audio import probe_duration
+    from .cli import parse_subtitle
+    from .config import estimate_credits
+
+    main_suffix = Path(file.filename or "").suffix.lower()
+    allowed = VIDEO_SUFFIXES | AUDIO_SUFFIXES | SUBTITLE_SUFFIXES
+    if main_suffix not in allowed:
+        raise HTTPException(
+            status_code=422,
+            detail=f"不支持的文件类型 {main_suffix or '（无扩展名）'}；支持 mp4/mov/mp3/m4a/wav/srt/vtt",
+        )
+    subtitle_suffix = Path(subtitle.filename or "").suffix.lower() if subtitle else ""
+    if subtitle and subtitle_suffix not in SUBTITLE_SUFFIXES:
+        raise HTTPException(status_code=422, detail="字幕仅支持 .srt 或 .vtt")
+
+    upload_dir = OUTPUT_DIR / "_uploads" / uuid.uuid4().hex
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        main_path = upload_dir / f"source{main_suffix}"
+        with main_path.open("wb") as handle:
+            shutil.copyfileobj(file.file, handle)
+        if main_path.stat().st_size > UPLOAD_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="文件超过 2GB 上限")
+
+        subtitle_path = None
+        if subtitle:
+            subtitle_path = upload_dir / f"subtitle{subtitle_suffix}"
+            with subtitle_path.open("wb") as handle:
+                shutil.copyfileobj(subtitle.file, handle)
+        elif main_suffix in SUBTITLE_SUFFIXES:
+            subtitle_path, main_path = main_path, None
+
+        duration = 0.0
+        if main_path is not None:
+            duration = float(probe_duration(main_path) or 0)
+        elif subtitle_path is not None:
+            # 只有字幕时用最后一条时间戳作为时长，保证预估不虚低
+            marks = re.findall(r"^\[(\d+):(\d{2})\]", parse_subtitle(subtitle_path), re.M)
+            if marks:
+                duration = float(max(int(minute) * 60 + int(second) for minute, second in marks))
+
+        estimate = estimate_credits(duration or None)
+        wallet = db.get_wallet()
+        if wallet["available"] < estimate["freeze"]:
+            raise HTTPException(
+                status_code=402,
+                detail={
+                    "error": "额度不足",
+                    "required": estimate["freeze"],
+                    "available": wallet["available"],
+                    "estimate": estimate,
+                    "hint": f"本次预计消耗 {estimate['low']}–{estimate['high']} 点，请先充值后再上传",
+                },
+            )
+
+        job = db.create_job(
+            Path(file.filename or "本地上传").stem or "本地上传",
+            f"local://{upload_dir}",
+            "local",
+            source_kind="upload",
+            analysis_goal=analysis_goal.strip(),
+        )
+        if not db.freeze_credits(estimate["freeze"], job["id"]):
+            raise HTTPException(status_code=402, detail={"error": "额度不足"})
+        db.update_job(job["id"], credit_frozen=estimate["freeze"], credit_estimate=estimate["credits"])
+        await job_manager.enqueue(job["id"])
+        return {"job": _job_public(db.get_job(job["id"])), "estimate": estimate}
+    except HTTPException:
+        shutil.rmtree(upload_dir, ignore_errors=True)
+        raise
+    except Exception as exc:  # noqa: BLE001 - 上传失败要清理半成品并给出可读原因
+        shutil.rmtree(upload_dir, ignore_errors=True)
+        raise HTTPException(status_code=500, detail=f"上传处理失败：{exc}") from exc
 
 
 def _input_lines(request: JobCreateRequest) -> list[str]:
@@ -196,7 +313,7 @@ async def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
         from .sources import parse_input  # 采集链: 商业构建不含
     except ImportError:
         raise HTTPException(status_code=501, detail="本版本不含平台采集功能，请使用本地上传") from None
-    from .config import CREDIT_FREEZE_CAP
+    from .config import estimate_credits
 
     accepted, rejected = [], []
     valid = []
@@ -210,8 +327,9 @@ async def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
     if not valid:
         raise HTTPException(status_code=422, detail={"accepted": [], "rejected": rejected})
 
-    # 额度硬拦截：提交前一次性冻结全部任务的预估额度，余额不足整体拒绝。
-    freeze_each = round(float(CREDIT_FREEZE_CAP), 2)
+    # 额度硬拦截：按预估上限一次性冻结全部任务，余额不足整体拒绝。
+    estimate = estimate_credits(request.duration_sec)
+    freeze_each = estimate["freeze"]
     freeze_total = round(freeze_each * len(valid), 2)
     wallet_before = db.get_wallet()
     if wallet_before["available"] < freeze_total:
@@ -221,7 +339,8 @@ async def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
                 "error": "额度不足",
                 "required": freeze_total,
                 "available": wallet_before["available"],
-                "hint": "请先充值后再提交任务",
+                "estimate": estimate,
+                "hint": f"本次预计消耗 {estimate['low']}–{estimate['high']} 点，请先充值后再提交",
             },
         )
 
@@ -235,12 +354,12 @@ async def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
             db.update_job(job["id"], status="failed", error="额度不足，未冻结")
             rejected.append({"input": value, "error": "额度不足"})
             continue
-        db.update_job(job["id"], credit_frozen=freeze_each)
+        db.update_job(job["id"], credit_frozen=freeze_each, credit_estimate=estimate["credits"])
         accepted.append(db.get_job(job["id"]))
         await job_manager.enqueue(job["id"])
     if not accepted:
         raise HTTPException(status_code=402, detail={"accepted": [], "rejected": rejected})
-    return {"jobs": [_job_public(job) for job in accepted], "rejected": rejected}
+    return {"jobs": [_job_public(job) for job in accepted], "rejected": rejected, "estimate": estimate}
 
 
 @app.get("/api/v1/jobs")
@@ -332,6 +451,40 @@ async def events(job_id: Optional[str] = None) -> StreamingResponse:
 @app.get("/api/v1/reports")
 async def list_reports(limit: int = Query(default=100, ge=1, le=500)) -> dict[str, Any]:
     return {"reports": db.list_reports(limit), "groups": db.list_report_groups()}
+
+
+@app.get("/api/v1/reports/lookup")
+async def lookup_report(url: str = Query(..., description="视频来源链接")) -> dict[str, Any]:
+    """查这个视频是否已经分析过，避免同一内容重复扣额度。
+
+    注意：必须注册在 /reports/{report_id} 之前，否则会被当成报告 ID。
+    """
+    report = db.find_report_by_source(url)
+    if not report:
+        return {"found": False, "report": None}
+    manifest_path = _safe_path(report["manifest_path"]) if report.get("manifest_path") else None
+    one_liner = ""
+    duration = None
+    if manifest_path and manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            one_liner = (manifest.get("analysis") or {}).get("one_liner") or ""
+            duration = (manifest.get("meta") or {}).get("duration_sec")
+        except (OSError, json.JSONDecodeError):
+            pass
+    return {
+        "found": True,
+        "report": {
+            "id": report["id"],
+            "title": report.get("title") or "",
+            "author": report.get("author") or "",
+            "platform": report.get("platform") or "",
+            "created_at": report.get("created_at") or "",
+            "credit_settled": report.get("credit_settled") or 0,
+            "duration_sec": duration,
+            "one_liner": one_liner,
+        },
+    }
 
 
 @app.post("/api/v1/report-groups/auto")
@@ -470,6 +623,30 @@ async def get_report(report_id: str) -> dict[str, Any]:
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=500, detail="报告 manifest 无法读取") from exc
     return {"report": report, "manifest": manifest}
+
+
+@app.get("/api/v1/reports/{report_id}/package")
+async def download_report_package(report_id: str) -> Response:
+    """单视频知识包（zip）：README + 报告 + 原文 + analysis.json，可直接交给 Agent。"""
+    report = db.get_report(report_id)
+    if not report:
+        raise HTTPException(status_code=404, detail="报告不存在")
+    manifest_path = _safe_path(report["manifest_path"])
+    if not manifest_path.is_file():
+        raise HTTPException(status_code=410, detail="报告文件已不存在")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=500, detail="报告 manifest 无法读取") from exc
+    filename, payload = build_report_package(report, _safe_path(report["run_dir"]), manifest)
+    return Response(
+        payload,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f"attachment; filename*=utf-8''{quote(filename)}",
+            "Cache-Control": "no-cache",
+        },
+    )
 
 
 @app.get("/api/v1/reports/{report_id}/download")
@@ -629,16 +806,19 @@ def _reader_html(report: dict, path: Path, base_url: str = "") -> str:
     previous = readable[index - 1] if index > 0 else None
     following = readable[index + 1] if index + 1 < len(readable) else None
     if previous:
-        cover = _cover_html(_report_cover(previous))
-        previous_html = f'<a target="_top" class="report-prev" data-report="{html.escape(previous["id"])}" href="{link(previous)}" aria-label="上一篇：{html.escape(clean_title(previous.get("title")))}"><span class="prev-arrow" aria-hidden="true">←</span><span class="prev-cover">视频{cover}</span><span class="prev-copy"><small>上一篇</small><strong>{html.escape(clean_title(previous.get("title")))}</strong></span></a>'
+        previous_html = (f'<a target="_top" class="pager-link" data-report="{html.escape(previous["id"])}"'
+                         f' href="{link(previous)}" title="上一篇：{html.escape(clean_title(previous.get("title")))}">← 上一篇</a>')
     else:
-        previous_html = '<span class="report-prev report-end">已是第一篇</span>'
+        previous_html = '<span class="pager-link pager-end">已是第一篇</span>'
     if following:
-        cover = _cover_html(_report_cover(following))
-        next_html = f'<a target="_top" class="report-next" data-report="{html.escape(following["id"])}" href="{link(following)}" aria-label="下一篇：{html.escape(clean_title(following.get("title")))}"><span class="next-cover">视频{cover}</span><span class="next-copy"><small>下一篇</small><strong>{html.escape(clean_title(following.get("title")))}</strong></span><span class="next-arrow" aria-hidden="true">→</span></a>'
+        next_html = (f'<a target="_top" class="pager-link" data-report="{html.escape(following["id"])}"'
+                     f' href="{link(following)}" title="下一篇：{html.escape(clean_title(following.get("title")))}">下一篇 →</a>')
     else:
-        next_html = '<span class="report-end">已是最后一篇</span>'
-    nav = f'<nav class="report-nav" aria-label="连续阅读"><a target="_top" class="report-library" href="{html.escape(base_url)}/#library">知识库</a>{previous_html}<span class="report-position">{index + 1} / {len(readable)}</span>{next_html}</nav>'
+        next_html = '<span class="pager-link pager-end">已是最后一篇</span>'
+    nav = (f'<nav class="report-pager" aria-label="连续阅读">'
+           f'<a target="_top" class="pager-link" href="{html.escape(base_url)}/#library">知识库</a>'
+           f'{previous_html}{next_html}'
+           f'<span class="pager-pos">{index + 1} / {len(readable)}</span></nav>')
     content = path.read_text(encoding="utf-8")
     content = re.sub(r"<footer\b[^>]*>.*?</footer>", "", content, flags=re.IGNORECASE | re.DOTALL)
     report_base = f'{html.escape(base_url)}/api/v1/reports/{quote(report["id"], safe="")}'
@@ -647,12 +827,16 @@ def _reader_html(report: dict, path: Path, base_url: str = "") -> str:
         '<summary class="report-export" title="下载报告" aria-label="下载报告">↓</summary>'
         '<div class="report-export-options">'
         f'<a href="{report_base}/export/pdf" download>导出 PDF</a>'
+        f'<a href="{report_base}/package" download>下载知识包 zip</a>'
         f'<a href="{report_base}/export/html" download>下载 HTML</a>'
         f'<a href="{report_base}/export/md" download>下载 Markdown</a>'
         f'<a href="{link(report)}" target="_blank" rel="noopener">独立阅读</a>'
         '</div></details>'
     )
-    content = content.replace("__REPORT_EXPORTS__", exports).replace('<div class="report-tab-tools"></div>', f'<div class="report-tab-tools">{exports}</div>')
+    content = content.replace("__REPORT_EXPORTS__", exports)
+    for shell in ('<div class="head-exports"></div>', '<div class="report-tab-tools"></div>'):
+        if shell in content:
+            content = content.replace(shell, shell.replace("></div>", f">{exports}</div>"), 1)
     # Local crawler media is addressable through the report artifact route when embedded.
     content = re.sub(
         r'(<video\b[^>]*\bsrc=")((?:crawl|media)/[^"?]+)(")',

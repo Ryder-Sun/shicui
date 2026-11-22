@@ -93,7 +93,7 @@ def test_run_pipeline_is_callable_without_cli(monkeypatch, tmp_path, cache_state
     monkeypatch.setattr(cli, "extract_audio", extract)
     class FakeZGCI:
         def __init__(self, *args):
-            pass
+            self.usage = {}
 
         def transcribe_adaptive(self, wav, duration, **kwargs):
             assert wav == (resume_dir / "audio.wav" if cache_state == "ready" else audio)

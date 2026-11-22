@@ -1,0 +1,10 @@
+{
+  "_说明": "把下面的 shicui 条目合并进你 Agent 客户端的 MCP 配置（Claude Code 用 .mcp.json，Hermes 用对应的 servers 字段）。command 与 cwd 换成你本机视萃的绝对路径。",
+  "mcpServers": {
+    "shicui": {
+      "command": "/ABSOLUTE/PATH/TO/shicui/.venv/bin/python",
+      "args": ["-m", "app.mcp_server"],
+      "cwd": "/ABSOLUTE/PATH/TO/shicui"
+    }
+  }
+}

@@ -24,9 +24,10 @@ def test_untimed_and_duplicate_time_segments_keep_unique_original_anchors():
         {'id': 'e2', 'quote': '第二段', 'time': '1:03'},
     ]}
     page = _points_html(knowledge, [], segments)
-    assert 'href="#source-1">回查原文</a>' in page
-    assert 'href="#source-3">回查原文 · 01:03</a>' in page
-    assert page.count('data-seek=') == 1 and 'data-seek="0"' not in page
+    # 无时间戳的原文段：可回查但不跳播，明确标注而不假装能定位
+    assert '原文 · 无时间戳' in page
+    assert 'data-seek="63"' in page
+    assert page.count('class="proof" data-seek=') == 1
 
 
 def test_unmatched_and_comment_quotes_never_seek():
@@ -47,7 +48,7 @@ def test_goal_and_quote_are_escaped_in_offline_report(tmp_path):
     }}
     path = render_report({'title': '测试'}, analysis, '[0:13] 真实原文', [], None, tmp_path, {})
     page = path.read_text()
-    assert '阅读目标：</strong>&lt;img' in page
+    assert '阅读目标：&lt;img' in page
     assert '<img src=x' not in page
-    assert 'href="#ts-13">回查原文 · 0:13</a>' in page
+    assert '原文 · 0:13' in page
     assert 'data-seek="13"' in page and 'data-seek="540"' not in page

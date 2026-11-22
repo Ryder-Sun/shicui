@@ -98,6 +98,8 @@
             <p id="input-hint" class="muted composer-hint">支持完整分享文本，重复输入会自动合并</p>
             <span id="input-count" class="muted composer-hint">尚未输入</span>
             <button id="goal-toggle" type="button" class="composer-chip" aria-expanded="false" aria-controls="goal-field">＋ 学习目标</button>
+            <button id="upload-open" type="button" class="composer-chip" title="上传手机/电脑里的视频、音频或字幕">＋ 上传文件</button>
+            <input id="upload-input" type="file" accept="video/*,audio/*,.srt,.vtt" multiple hidden>
             <button id="favorites-open" type="button" class="composer-chip" aria-haspopup="dialog" aria-controls="favorites-dialog">＋ 收藏夹</button>
             <button id="import-submit" class="primary" type="submit">开始分析 <span data-icon="arrowUpRight"></span></button>
           </div>
@@ -105,6 +107,7 @@
             <label for="analysis-goal">你想从视频中获得什么？<span class="muted">（选填，批量视频使用同一目标）</span></label>
             <textarea id="analysis-goal" name="analysis_goal" rows="2" maxlength="2000" placeholder="例如：我是新手，请整理能照着做的步骤；或帮我准备一份团队分享提纲。"></textarea>
           </div>
+          <p id="credit-hint" class="credit-hint">按视频时长计费：12 分钟约 36 点（¥3.6）。提交时先按预估冻结，完成后按真实用量结算，多退少补。</p>
           <div id="import-feedback" class="notice" role="status" hidden></div>
         </form>
       </div>

@@ -169,6 +169,8 @@ class Database:
                 conn.execute("ALTER TABLE jobs ADD COLUMN credit_settled REAL NOT NULL DEFAULT 0")
             if "usage_json" not in columns:
                 conn.execute("ALTER TABLE jobs ADD COLUMN usage_json TEXT NOT NULL DEFAULT '{}'")
+            if "credit_estimate" not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN credit_estimate REAL NOT NULL DEFAULT 0")
             for key, name in (("education", "教育"), ("cognition", "认知"), ("business", "商业"), ("self_media", "自媒体"), ("other", "其他")):
                 conn.execute(
                     "INSERT OR IGNORE INTO groups(key, name, updated_at) VALUES (?, ?, ?)",
@@ -246,8 +248,8 @@ class Database:
     def update_job(self, job_id: str, **fields: Any) -> Optional[dict[str, Any]]:
         allowed = {
             "status", "phase", "progress", "run_dir", "error", "cancel_requested", "finished_at",
-            # 计费字段：冻结/结算/真实用量
-            "credit_frozen", "credit_settled", "usage_json",
+            # 计费字段：冻结/结算/真实用量/预估
+            "credit_frozen", "credit_settled", "usage_json", "credit_estimate",
         }
         updates = {key: value for key, value in fields.items() if key in allowed}
         if not updates:
@@ -319,9 +321,27 @@ class Database:
     def list_reports(self, limit: int = 100) -> list[dict[str, Any]]:
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM reports WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT ?", (max(1, min(limit, 500)),)
+                "SELECT r.*, j.credit_settled AS credit_settled, j.usage_json AS usage_json "
+                "FROM reports r LEFT JOIN jobs j ON j.id = r.job_id "
+                "WHERE r.deleted_at IS NULL ORDER BY r.created_at DESC, r.id DESC LIMIT ?",
+                (max(1, min(limit, 500)),),
             ).fetchall()
         return self._rows(rows)
+
+    def find_report_by_source(self, source_url: str) -> Optional[dict[str, Any]]:
+        """按来源链接找回已生成的报告，用于「同一个视频不重复扣费」。"""
+        url = str(source_url or "").strip()
+        if not url:
+            return None
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT r.*, j.credit_settled AS credit_settled "
+                "FROM reports r LEFT JOIN jobs j ON j.id = r.job_id "
+                "WHERE r.deleted_at IS NULL AND r.source_url = ? "
+                "ORDER BY r.created_at DESC, r.id DESC LIMIT 1",
+                (url,),
+            ).fetchone()
+        return self._row(row)
 
     def delete_reports(self, report_ids: list[str]) -> int:
         report_ids = list(dict.fromkeys(report_ids))
@@ -512,6 +532,43 @@ class Database:
             self._add_ledger(conn, "freeze", amount, job_id, {"job_id": job_id})
         return True
 
+    def adjust_freeze(self, job_id: str, target: float, detail: dict) -> float | None:
+        """把任务冻结额调整到 target（拿到真实时长后追冻/退冻）。
+
+        返回调整后的冻结额；余额不足以追冻时返回 None（调用方应视为额度不足）。
+        退冻差额直接回可用余额，账本记一条 adjust（金额为负表示退还）。
+        """
+        target = round(max(0.0, float(target)), 2)
+        with self.connect() as conn:
+            row = conn.execute("SELECT credit_frozen FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if not row:
+                return None
+            current = round(float(row["credit_frozen"] or 0), 2)
+            delta = round(target - current, 2)
+            if abs(delta) < 0.01:
+                return current
+            if delta > 0:
+                changed = conn.execute(
+                    "UPDATE wallet SET available=available-?, frozen=frozen+?, updated_at=? "
+                    "WHERE id='default' AND available>=?",
+                    (delta, delta, now_iso(), delta),
+                ).rowcount
+                if changed != 1:
+                    return None
+            else:
+                release = abs(delta)
+                conn.execute(
+                    "UPDATE wallet SET available=available+?, frozen=MAX(0, frozen-?), updated_at=? "
+                    "WHERE id='default'",
+                    (release, release, now_iso()),
+                )
+            self._add_ledger(conn, "adjust", -delta, job_id, {**detail, "from": current, "to": target})
+            conn.execute(
+                "UPDATE jobs SET credit_frozen=?, updated_at=? WHERE id=? AND status!='deleted'",
+                (target, now_iso(), job_id),
+            )
+        return target
+
     def settle_credits(self, frozen: float, actual: float, job_id: str, detail: dict) -> float:
         """完成时按实结算：释放冻结，扣实际，退还差额。返回实际扣除额。"""
         frozen = round(float(frozen), 2)
@@ -519,12 +576,15 @@ class Database:
         refund = round(max(0.0, frozen - actual), 2)
         extra = round(max(0.0, actual - frozen), 2)
         with self.connect() as conn:
-            # 释放冻结；若实际超出冻结，从可用里补扣（正常不会发生）
+            # available 在 freeze 时已扣走 frozen，结算只需「补退差额、补扣超支」：
+            #   available_final = available_after_freeze + frozen - actual
+            #                   = available_after_freeze + refund - extra
+            # 不要再减一次 actual（曾经的写法会重复扣费）。
             conn.execute(
                 "UPDATE wallet SET frozen=MAX(0, frozen-?), "
-                "available=available-?+?-?, lifetime_spent=lifetime_spent+?, updated_at=? "
+                "available=available+?-?, lifetime_spent=lifetime_spent+?, updated_at=? "
                 "WHERE id='default'",
-                (frozen, extra, refund, actual, actual, now_iso()),
+                (frozen, refund, extra, actual, now_iso()),
             )
             self._add_ledger(conn, "settle", -actual, job_id,
                              {**detail, "frozen": frozen, "refund": refund, "extra": extra})
