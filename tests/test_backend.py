@@ -160,6 +160,8 @@ def test_auto_retry_only_targets_transient_failures():
 def test_serial_job_worker_persists_report(monkeypatch, tmp_path):
     async def run():
         db = Database(tmp_path / "jobs.sqlite3")
+        with db.connect() as conn:
+            conn.execute("UPDATE wallet SET available=0 WHERE id='default'")
         manager = JobManager(db)
 
         def fake_pipeline(source_text, **kwargs):
@@ -169,10 +171,12 @@ def test_serial_job_worker_persists_report(monkeypatch, tmp_path):
             manifest = run_dir / "manifest.json"
             report.write_text("<html></html>", encoding="utf-8")
             manifest.write_text(json.dumps({"meta": {"title": "测试"}}, ensure_ascii=False), encoding="utf-8")
+            kwargs["event"]({"phase": "metadata", "duration_sec": 3600, "progress": 25})
             kwargs["event"]({"phase": "complete", "progress": 100, "message": "完成"})
             return {
                 "run_dir": run_dir,
                 "report": report,
+                "usage": {"total_tokens": 5000, "llm_calls": 1},
                 "meta": {"platform": "douyin", "title": "测试", "source_url": source_text},
             }
 
@@ -186,6 +190,10 @@ def test_serial_job_worker_persists_report(monkeypatch, tmp_path):
             await asyncio.sleep(0.02)
         assert db.get_job(job["id"])["status"] == "succeeded"
         assert len(db.list_reports()) == 1
+        assert db.get_wallet()["available"] == 0
+        manifest = json.loads((tmp_path / "run" / "manifest.json").read_text())
+        assert manifest["usage"]["total_tokens"] == 5000
+        assert "billing" not in manifest
         await manager.stop()
 
     asyncio.run(run())

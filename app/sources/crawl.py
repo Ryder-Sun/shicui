@@ -102,8 +102,6 @@ def _common_args(platform: str) -> list[str]:
     cookie_file = YTDLP_COOKIE_PATHS.get(platform)
     if cookie_file and cookie_file.is_file():
         args += ["--cookies", str(cookie_file)]
-    if platform == "youtube":
-        args += ["--extractor-args", "youtubetab:skip=authcheck"]
     return args
 
 
@@ -176,7 +174,7 @@ def _run_ytdlp(
         output = str(crawl_dir / f"video_{platform}.%(ext)s")
         dl = subprocess.Popen(
             base + args + [
-                "-f", "best[height<=720]/best",
+                "-f", "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b/best",
                 "--merge-output-format", "mp4",
                 "-o", output, url,
             ],

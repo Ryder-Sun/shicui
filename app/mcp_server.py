@@ -5,7 +5,7 @@
 Claude Code 等），让它们能检索观点、读取时间轴、回查原文并拿到可溯源的时间锚点。
 
 设计约束：
-- 只读。不写库、不触发任务、不消耗额度。
+- 只读。不写库、不触发模型任务。
 - 不依赖 FastAPI / uvicorn，直接读 SQLite + manifest.json，可独立进程运行。
 - 零第三方依赖，手写 MCP JSON-RPC（stdio 为按行分隔的 JSON）。
 

@@ -39,7 +39,7 @@ class JobCreateRequest(BaseModel):
     text: Optional[str] = Field(default=None, description="一行一个链接的批量文本")
     no_comments: bool = False
     analysis_goal: str = Field(default="", max_length=2000, description="希望从视频中获得什么")
-    duration_sec: Optional[float] = Field(default=None, ge=0, description="已知时长（上传文件时由 ffprobe 得到），用于精确预估额度")
+    duration_sec: Optional[float] = Field(default=None, ge=0, description="已知时长（上传文件时由 ffprobe 得到），兼容旧客户端")
 
 
 class LibrarySyncRequest(BaseModel):
@@ -154,54 +154,7 @@ async def frontend() -> FileResponse:
 
 @app.get("/api/v1/health")
 async def health() -> dict[str, Any]:
-    return {"status": "ok", "service": "media-video-analyzer", "worker": any(not task.done() for task in job_manager.worker_tasks)}
-
-
-# ---------------------------------------------------------------- 额度钱包 API
-class TopupRequest(BaseModel):
-    amount: float = Field(gt=0, le=100000, description="充值点数")
-    method: str = Field(default="demo", description="支付方式（原型阶段仅 demo）")
-
-
-@app.get("/api/v1/wallet")
-async def get_wallet() -> dict[str, Any]:
-    """钱包快照 + 最近流水。"""
-    from .config import estimate_credits
-
-    wallet = db.get_wallet()
-    return {
-        "wallet": wallet,
-        "ledger": db.list_ledger(limit=50),
-        "pricing": {
-            "credits_per_1k_tokens": 0.5,
-            "credits_per_asr_minute": 1.0,
-            "freeze_per_job": estimate_credits()["freeze"],
-            "estimate_default_minutes": 15,
-        },
-    }
-
-
-@app.post("/api/v1/wallet/topup")
-async def topup(payload: TopupRequest) -> dict[str, Any]:
-    """充值入账。原型阶段直接入账，生产环境应接支付回调验证后再调用。"""
-    balance = db.topup_credits(payload.amount, {"method": payload.method, "source": "api"})
-    return {"wallet": db.get_wallet(), "balance": balance}
-
-
-@app.get("/api/v1/credits/estimate")
-async def estimate(duration_sec: Optional[float] = Query(default=None, ge=0)) -> dict[str, Any]:
-    """提交前预估：给定视频时长返回预计消耗区间。
-
-    时长未知时按 ESTIMATE_DEFAULT_MINUTES 兜底，confidence=assumed，
-    前端据此显示「按典型时长估算」，避免把估算值说成确定值。
-    """
-    from .config import estimate_credits
-
-    result = estimate_credits(duration_sec)
-    wallet = db.get_wallet()
-    result["wallet"] = {"available": wallet["available"], "frozen": wallet["frozen"]}
-    result["affordable"] = wallet["available"] >= result["freeze"]
-    return result
+    return {"status": "ok", "service": "media-video-analyzer", "report_billing": "provider", "worker": any(not task.done() for task in job_manager.worker_tasks)}
 
 
 VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
@@ -219,12 +172,7 @@ async def upload_job(
     """本地上传入口：平台采集被剥离后，这是用户导入自己素材的唯一通道。
 
     有字幕就直通转写（零 ASR 成本、句级时间戳），没有则走 ASR。
-    上传即给出按真实时长计算的预估，并按预估上限冻结额度。
     """
-    from .audio import probe_duration
-    from .cli import parse_subtitle
-    from .config import estimate_credits
-
     main_suffix = Path(file.filename or "").suffix.lower()
     allowed = VIDEO_SUFFIXES | AUDIO_SUFFIXES | SUBTITLE_SUFFIXES
     if main_suffix not in allowed:
@@ -253,29 +201,6 @@ async def upload_job(
         elif main_suffix in SUBTITLE_SUFFIXES:
             subtitle_path, main_path = main_path, None
 
-        duration = 0.0
-        if main_path is not None:
-            duration = float(probe_duration(main_path) or 0)
-        elif subtitle_path is not None:
-            # 只有字幕时用最后一条时间戳作为时长，保证预估不虚低
-            marks = re.findall(r"^\[(\d+):(\d{2})\]", parse_subtitle(subtitle_path), re.M)
-            if marks:
-                duration = float(max(int(minute) * 60 + int(second) for minute, second in marks))
-
-        estimate = estimate_credits(duration or None)
-        wallet = db.get_wallet()
-        if wallet["available"] < estimate["freeze"]:
-            raise HTTPException(
-                status_code=402,
-                detail={
-                    "error": "额度不足",
-                    "required": estimate["freeze"],
-                    "available": wallet["available"],
-                    "estimate": estimate,
-                    "hint": f"本次预计消耗 {estimate['low']}–{estimate['high']} 点，请先充值后再上传",
-                },
-            )
-
         job = db.create_job(
             Path(file.filename or "本地上传").stem or "本地上传",
             f"local://{upload_dir}",
@@ -283,11 +208,8 @@ async def upload_job(
             source_kind="upload",
             analysis_goal=analysis_goal.strip(),
         )
-        if not db.freeze_credits(estimate["freeze"], job["id"]):
-            raise HTTPException(status_code=402, detail={"error": "额度不足"})
-        db.update_job(job["id"], credit_frozen=estimate["freeze"], credit_estimate=estimate["credits"])
         await job_manager.enqueue(job["id"])
-        return {"job": _job_public(db.get_job(job["id"])), "estimate": estimate}
+        return {"job": _job_public(db.get_job(job["id"]))}
     except HTTPException:
         shutil.rmtree(upload_dir, ignore_errors=True)
         raise
@@ -313,8 +235,6 @@ async def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
         from .sources import parse_input  # 采集链: 商业构建不含
     except ImportError:
         raise HTTPException(status_code=501, detail="本版本不含平台采集功能，请使用本地上传") from None
-    from .config import estimate_credits
-
     accepted, rejected = [], []
     valid = []
     for value in values:
@@ -327,39 +247,14 @@ async def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
     if not valid:
         raise HTTPException(status_code=422, detail={"accepted": [], "rejected": rejected})
 
-    # 额度硬拦截：按预估上限一次性冻结全部任务，余额不足整体拒绝。
-    estimate = estimate_credits(request.duration_sec)
-    freeze_each = estimate["freeze"]
-    freeze_total = round(freeze_each * len(valid), 2)
-    wallet_before = db.get_wallet()
-    if wallet_before["available"] < freeze_total:
-        raise HTTPException(
-            status_code=402,
-            detail={
-                "error": "额度不足",
-                "required": freeze_total,
-                "available": wallet_before["available"],
-                "estimate": estimate,
-                "hint": f"本次预计消耗 {estimate['low']}–{estimate['high']} 点，请先充值后再提交",
-            },
-        )
-
     for value, final_url, platform in valid:
         job = db.create_job(
             value, final_url, platform, source_kind="manual",
             analysis_goal=request.analysis_goal.strip(),
         )
-        if not db.freeze_credits(freeze_each, job["id"]):
-            # 理论上不会走到（前面已检查总额），兜底：把已建的标记失败并退还
-            db.update_job(job["id"], status="failed", error="额度不足，未冻结")
-            rejected.append({"input": value, "error": "额度不足"})
-            continue
-        db.update_job(job["id"], credit_frozen=freeze_each, credit_estimate=estimate["credits"])
         accepted.append(db.get_job(job["id"]))
         await job_manager.enqueue(job["id"])
-    if not accepted:
-        raise HTTPException(status_code=402, detail={"accepted": [], "rejected": rejected})
-    return {"jobs": [_job_public(job) for job in accepted], "rejected": rejected, "estimate": estimate}
+    return {"jobs": [_job_public(job) for job in accepted], "rejected": rejected}
 
 
 @app.get("/api/v1/jobs")
@@ -455,7 +350,7 @@ async def list_reports(limit: int = Query(default=100, ge=1, le=500)) -> dict[st
 
 @app.get("/api/v1/reports/lookup")
 async def lookup_report(url: str = Query(..., description="视频来源链接")) -> dict[str, Any]:
-    """查这个视频是否已经分析过，避免同一内容重复扣额度。
+    """查这个视频是否已经分析过，避免重复分析同一内容。
 
     注意：必须注册在 /reports/{report_id} 之前，否则会被当成报告 ID。
     """

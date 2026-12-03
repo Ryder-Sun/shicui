@@ -1,8 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ZGCI Hub 客户端: LLM (glm) + ASR (qwen-asr)。
-
-注意: hub.zgci.org 证书有 TLS 协商问题, 全部请求 verify=False。
-"""
+"""ZGCI Hub 客户端，使用 LLM 和 ASR。"""
 import contextlib
 import json
 import threading
@@ -11,9 +8,6 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import requests
-import urllib3
-
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 from .config import ASR_CHUNK_RETRY, ASR_CHUNK_SEC, ASR_MIN_CHARS_PER_SEC, zgci_api_key
 
@@ -49,7 +43,6 @@ class ZGCI:
     def _new_session(self) -> requests.Session:
         session = requests.Session()
         session.trust_env = False
-        session.verify = False
         # hub.zgci.org occasionally closes reused TLS upload connections.
         session.headers.update({"Authorization": f"Bearer {self.key}", "Connection": "close"})
         return session

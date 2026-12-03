@@ -1,0 +1,19 @@
+{
+  "name": "shicui-video",
+  "version": "1.4.0",
+  "description": "在豆包工作中使用视萃本机服务，查看可回查的视频知识报告并导出主题 Skill。",
+  "extensions": {
+    "com.doubao": {
+      "displayName": {
+        "zh": "视萃 · 视频报告与知识 Skill"
+      },
+      "displayDescription": {
+        "zh": "连接用户本机的视萃服务，查看报告、核对原文并导出主题 Skill。"
+      },
+      "icon": "./com.doubao/assets/icon.png",
+      "pluginVisiblePlatforms": [
+        "pc"
+      ]
+    }
+  }
+}

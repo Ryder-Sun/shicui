@@ -248,7 +248,7 @@ def run_pipeline(
             f"《{meta.get('title', '')[:40]}》 {meta.get('author', '')} · "
             f"{int(duration) // 60}分{int(duration) % 60:02d}秒 · 赞{stats.get('likes') or 0}",
             30,
-            # 真实时长回传给调度层，用于把提交时的估算冻结校正为实际额度
+            # 将实际时长附到进度事件中
             duration_sec=float(duration or 0),
         )
 

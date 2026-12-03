@@ -9,8 +9,8 @@ from app.db import Database
 
 def test_analysis_goal_is_validated_and_saved_for_each_job(monkeypatch, tmp_path):
     db = Database(tmp_path / 'jobs.sqlite3')
-    # 本用例验证的是 analysis_goal 透传，额度不该成为干扰项：先充值绕开拦截
-    db.topup_credits(1000, {"method": "test"})
+    with db.connect() as conn:
+        conn.execute("UPDATE wallet SET available=0 WHERE id='default'")
     monkeypatch.setattr(server, 'db', db)
     from app import sources
     monkeypatch.setattr(sources, 'parse_input', lambda value: ('douyin', value, value))
@@ -29,6 +29,7 @@ def test_analysis_goal_is_validated_and_saved_for_each_job(monkeypatch, tmp_path
             assert len(jobs) == 2
             assert all(db.get_job(job['id'])['analysis_goal'] == '整理新手步骤' for job in jobs)
             assert len(queued) == 2
+            assert db.get_wallet()["available"] == 0
             assert (await client.post('/api/v1/jobs', json={'text': '链接', 'analysis_goal': '字' * 2001})).status_code == 422
             assert len(db.list_jobs()) == 2
     asyncio.run(run())

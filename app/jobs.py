@@ -73,7 +73,7 @@ def _redact_error(value: Any) -> str:
 
 
 def _add_manifest_fields(run_dir: Path, job: dict, *, report_id: Optional[str] = None,
-                         usage: Optional[dict] = None, billing: Optional[dict] = None) -> Path:
+                         usage: Optional[dict] = None) -> Path:
     manifest_path = run_dir / "manifest.json"
     if not manifest_path.exists():
         return manifest_path
@@ -89,11 +89,9 @@ def _add_manifest_fields(run_dir: Path, job: dict, *, report_id: Optional[str] =
         "report_id": report_id,
         "completed_at": now_iso(),
     }
-    # 真实用量与账单（增量字段，不触碰旧键，兼容断点续渲）
+    # 记录模型实际用量，保留旧报告字段。
     if usage:
         manifest["usage"] = usage
-    if billing:
-        manifest["billing"] = billing
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     return manifest_path
 
@@ -145,8 +143,6 @@ class JobManager:
                 return
         self._publish_from_thread({"type": "job.started", "job_id": job_id, "status": "running"})
 
-        reconciled = {"done": False}
-
         def on_event(payload: dict) -> None:
             progress = payload.get("progress")
             update = {"phase": payload.get("phase", "running")}
@@ -159,11 +155,6 @@ class JobManager:
                 if current and current["status"] == "running":
                     self.db.update_job(job_id, **update)
                     self._publish_from_thread({"type": "job.progress", "job_id": job_id, **payload})
-                    # 拿到真实时长后，把提交时的估算冻结校正为实际预估（只做一次）
-                    duration = payload.get("duration_sec")
-                    if duration and not reconciled["done"]:
-                        reconciled["done"] = True
-                        self._reconcile_freeze(job_id, float(duration))
 
         def cancelled() -> bool:
             current = self.db.get_job(job_id)
@@ -200,12 +191,6 @@ class JobManager:
                     status, error = "cancelled", None
                 else:
                     status, error = "failed", _redact_error(exc)
-                # 失败/取消/暂停：退还冻结额度（暂停保留冻结，等 resume 再结算）
-                if status in {"failed", "cancelled"}:
-                    self.db.refund_credits(
-                        float(job.get("credit_frozen") or 0) or self.db.frozen_for_job(job_id),
-                        job_id, reason=f"{status}: {str(error or '')[:80]}",
-                    )
                 self.db.update_job(job_id, status=status, error=error, cancel_requested=0,
                                    finished_at=None if status == "paused" else now_iso())
                 if status == "failed" and self._should_auto_retry(job, exc):
@@ -213,37 +198,6 @@ class JobManager:
                 if job.get("library_item_id"):
                     self.db.update_library_item(job["library_item_id"], analysis_status=status)
                 self._publish_from_thread({"type": f"job.{status}", "job_id": job_id, "status": status, "error": error})
-
-    def _reconcile_freeze(self, job_id: str, duration_sec: float) -> None:
-        """真实时长到手后校正冻结额度。
-
-        提交时按时长未知的兜底值估算；这里换成精确估算。追冻失败（余额不足）
-        说明用户负担不起这个视频，直接失败并退款，避免处理完才发现扣不动。
-        """
-        from .config import estimate_credits
-
-        estimate = estimate_credits(duration_sec)
-        job = self.db.get_job(job_id)
-        if not job:
-            return
-        current = float(job.get("credit_frozen") or 0)
-        adjusted = self.db.adjust_freeze(
-            job_id, estimate["freeze"],
-            {"duration_sec": duration_sec, "reason": "duration_known"},
-        )
-        if adjusted is None:
-            self.db.refund_credits(current, job_id, reason="insufficient_for_actual_duration")
-            self.db.update_job(job_id, credit_frozen=0)
-            minutes = int(duration_sec) // 60
-            raise RuntimeError(
-                f"额度不足：该视频 {minutes} 分 {int(duration_sec) % 60:02d} 秒，"
-                f"预计需要 {estimate['low']}–{estimate['high']} 点，请充值后重试"
-            )
-        self.db.update_job(job_id, credit_estimate=estimate["credits"])
-        self._publish_from_thread({
-            "type": "job.estimate", "job_id": job_id,
-            "credit_frozen": adjusted, "estimate": estimate,
-        })
 
     @classmethod
     def _should_auto_retry(cls, job: dict, exc: Exception) -> bool:
@@ -290,18 +244,9 @@ class JobManager:
                 category=category,
                 category_confidence=category_confidence,
             )
-            # 真实用量 → 按实结算：释放冻结，扣实际，退还差额
-            from .config import credits_from_usage
             usage = result.get("usage") or {}
-            billing = credits_from_usage(usage)
-            frozen = float(job.get("credit_frozen") or 0) or self.db.frozen_for_job(job_id)
-            actual = self.db.settle_credits(
-                frozen, billing["total_credits"], job_id,
-                {"llm_tokens": billing["llm_tokens"], "asr_seconds": billing["asr_seconds"]},
-            )
             manifest_path = _add_manifest_fields(
-                Path(result["run_dir"]), job, report_id=report_stub["id"],
-                usage=usage, billing={**billing, "frozen": frozen, "settled": actual},
+                Path(result["run_dir"]), job, report_id=report_stub["id"], usage=usage,
             )
             self.db.update_job(
                 job_id,
@@ -311,7 +256,6 @@ class JobManager:
                 run_dir=str(result["run_dir"]),
                 finished_at=now_iso(),
                 error=None,
-                credit_settled=actual,
                 usage_json=json.dumps(usage, ensure_ascii=False),
             )
             if job.get("library_item_id"):
@@ -349,10 +293,6 @@ class JobManager:
             elif action == "delete":
                 if status == "succeeded":
                     raise ValueError("已完成任务关联知识库报告，不能在任务列表删除")
-                # 删除未结算任务：退还冻结额度（幂等，按 credit_frozen 是否已被结算判断）
-                if not job.get("credit_settled") and float(job.get("credit_frozen") or 0) > 0:
-                    self.db.refund_credits(float(job["credit_frozen"]), job_id, reason="delete")
-                    self.db.update_job(job_id, credit_frozen=0)
                 # Keep the run directory and a tombstone, preventing startup re-indexing.
                 result = self.db.update_job(job_id, status="deleted", cancel_requested=1, finished_at=now_iso())
                 if result is None:

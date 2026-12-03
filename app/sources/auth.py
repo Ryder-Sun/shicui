@@ -70,7 +70,7 @@ def _check_xhs(cookies: dict[str, str], _storage: dict[str, Any]) -> bool:
 
 def _check_youtube(cookies: dict[str, str], _storage: dict[str, Any]) -> bool:
     # SAPISID 在部分 Google 服务的游客会话里也会出现，LOGIN_INFO 更可靠。
-    return bool(cookies.get("LOGIN_INFO") or cookies.get("__Secure-3PAPISID"))
+    return bool(cookies.get("LOGIN_INFO"))
 
 
 PLATFORM_SPECS: dict[str, dict[str, Any]] = {
@@ -93,7 +93,7 @@ PLATFORM_SPECS: dict[str, dict[str, Any]] = {
         "home_url": "https://www.bilibili.com/",
         "cookie_domains": ("bilibili.com",),
         "login_check": _check_bilibili,
-        "login_hint": "请在打开的浏览器窗口中完成 B 站登录",
+        "login_hint": "请在打开的 B 站页面点登录，用哔哩哔哩 App 扫页面上的二维码并在手机确认",
         "qr_code": False,
     },
     "xhs": {
@@ -101,16 +101,15 @@ PLATFORM_SPECS: dict[str, dict[str, Any]] = {
         "home_url": "https://www.xiaohongshu.com/",
         "cookie_domains": ("xiaohongshu.com",),
         "login_check": _check_xhs,
-        "login_hint": "请在打开的浏览器窗口中完成小红书登录",
+        "login_hint": "请在打开的小红书页面点登录，出现二维码时用小红书 App 扫码并确认，也可使用页面提供的其他登录方式",
         "qr_code": False,
     },
     "youtube": {
         "label": "YouTube",
-        # 直接落到账号页，Google 登录流程更聚焦；同时保留 google.com 域 Cookie。
         "home_url": "https://www.youtube.com/",
-        "cookie_domains": ("youtube.com", "google.com"),
+        "cookie_domains": ("youtube.com",),
         "login_check": _check_youtube,
-        "login_hint": "请在打开的浏览器窗口中完成 Google 账号登录",
+        "login_hint": "请在打开的 YouTube 页面点右上角登录，按 Google 页面提示完成验证，最后回到 YouTube",
         "qr_code": False,
     },
 }
@@ -211,7 +210,10 @@ class PlatformAuthManager:
             raise
         except Exception as exc:
             self.state = "error"
-            self.message = f"登录窗口启动失败：{type(exc).__name__}"
+            if "Executable doesn't exist" in str(exc):
+                self.message = "缺少 Chromium，请在视萃项目中运行 .venv/bin/python -m playwright install chromium 后重新连接"
+            else:
+                self.message = f"登录窗口启动失败：{type(exc).__name__}。请检查本机网络和浏览器窗口"
         finally:
             if context:
                 with contextlib.suppress(Exception):
@@ -255,21 +257,22 @@ class PlatformAuthManager:
     # ------------------------------------------------------------ Cookie 导出
     def _save_cookies(self, cookies: list[dict]) -> None:
         domains: tuple[str, ...] = self.spec["cookie_domains"]
-        values: list[str] = []
+        matching = []
         for cookie in cookies:
-            domain = str(cookie.get("domain") or "")
-            if not any(part in domain for part in domains):
-                continue
-            name, value = cookie.get("name"), cookie.get("value")
-            if name and value is not None:
-                values.append(f"{name}={value}")
+            domain = str(cookie.get("domain") or "").lower().lstrip(".")
+            if any(domain == part or domain.endswith("." + part) for part in domains):
+                matching.append(cookie)
+        values = [
+            f"{cookie['name']}={cookie['value']}" for cookie in matching
+            if cookie.get("name") and cookie.get("value") is not None
+        ]
         if not values:
             raise RuntimeError(f"登录成功但未拿到{self.spec['label']} Cookie")
 
         path = COOKIE_PATHS[self.platform]
         write_private_cookie(path, "; ".join(values))
         # 四个平台统一导出 Netscape cookies.txt，采集链（yt-dlp）按平台读取。
-        write_private_cookie(YTDLP_COOKIE_PATHS[self.platform], _netscape_cookie_file(cookies))
+        write_private_cookie(YTDLP_COOKIE_PATHS[self.platform], _netscape_cookie_file(matching))
 
     # ------------------------------------------------------------ 退出 / 二维码
     async def logout(self) -> dict[str, Any]:

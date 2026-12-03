@@ -102,7 +102,7 @@ def build_readme(report: dict[str, Any], manifest: dict[str, Any], files: dict[s
     meta = manifest.get("meta") or {}
     analysis = manifest.get("analysis") or {}
     knowledge = analysis.get("knowledge") or {}
-    billing = manifest.get("billing") or {}
+    usage = manifest.get("usage") or manifest.get("billing") or {}
     title = report.get("title") or meta.get("title") or "未命名视频"
     category = _CATEGORY_LABEL.get(str(report.get("category") or ""), "未分类")
     one_liner = analysis.get("one_liner") or ""
@@ -144,8 +144,8 @@ def build_readme(report: dict[str, Any], manifest: dict[str, Any], files: dict[s
         "slides.md": ("可演示提纲（Marp 格式）", "需要对外分享时"),
     }
     for name in sorted(files):
-        summary, usage = descriptors.get(name, ("附加产物", ""))
-        lines.append(f"| `{name}` | {summary} | {usage} |")
+        summary, purpose = descriptors.get(name, ("附加产物", ""))
+        lines.append(f"| `{name}` | {summary} | {purpose} |")
     lines.append("")
 
     viewpoints = _viewpoints_md(knowledge, segments)
@@ -226,13 +226,12 @@ def build_readme(report: dict[str, Any], manifest: dict[str, Any], files: dict[s
         "涉及商业决策、医疗、法律等内容时不得直接作为专业建议使用。",
         "",
     ]
-    if billing:
+    if usage:
         lines += [
             "## 生成用量",
             "",
-            f"- 模型调用：{billing.get('llm_calls', 0)} 次 / {billing.get('llm_tokens', 0)} tokens",
-            f"- 音频转写：{billing.get('asr_seconds', 0)} 秒",
-            f"- 消耗额度：{billing.get('settled', billing.get('total_credits', 0))} 点",
+            f"- 模型调用：{usage.get('llm_calls', 0)} 次 / {usage.get('total_tokens', usage.get('llm_tokens', 0))} tokens",
+            f"- 音频转写：{usage.get('asr_seconds', 0)} 秒",
             "",
         ]
     return "\n".join(lines)

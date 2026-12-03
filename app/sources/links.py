@@ -2,6 +2,7 @@
 """从用户粘贴的任意文本中提取视频链接，识别平台，解析短链。"""
 import re
 from typing import Optional, Tuple
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import requests
 
@@ -12,7 +13,7 @@ def extract_url(text: str) -> Optional[str]:
     """从粘贴文本（含抖音分享口令等垃圾字符）中提取第一个 http(s) 链接。"""
     if not text:
         return None
-    if text.strip().startswith("http"):
+    if text.strip().lower().startswith("http"):
         return text.strip().split()[0].rstrip('.,;:!?，。；：！？)）」】')
     m = URL_RE.search(text)
     if not m:
@@ -20,16 +21,27 @@ def extract_url(text: str) -> Optional[str]:
     return m.group(0).rstrip('.,;:!?，。；：！？)）」】')
 
 
+PLATFORM_DOMAINS = {
+    "douyin": ("douyin.com", "iesdouyin.com"),
+    "bilibili": ("bilibili.com", "b23.tv"),
+    "xhs": ("xiaohongshu.com", "xhslink.com", "rednote.com"),
+    "youtube": ("youtube.com", "youtu.be", "youtube-nocookie.com"),
+}
+SHORT_LINK_DOMAINS = {"v.douyin.com", "b23.tv", "xhslink.com"}
+
+
 def detect_platform(url: str) -> Optional[str]:
-    u = url.lower()
-    if any(k in u for k in ("douyin.com", "iesdouyin.com")):
-        return "douyin"
-    if any(k in u for k in ("bilibili.com", "b23.tv", "bili")):
-        return "bilibili"
-    if any(k in u for k in ("xiaohongshu.com", "xhslink.com", "rednote")):
-        return "xhs"
-    if any(k in u for k in ("youtube.com", "youtu.be", "youtube-nocookie.com")):
-        return "youtube"
+    try:
+        parts = urlsplit(url)
+        if (parts.scheme not in ("http", "https") or parts.username is not None
+                or parts.port not in (None, 80 if parts.scheme == "http" else 443)):
+            return None
+        host = (parts.hostname or "").rstrip(".")
+    except ValueError:
+        return None
+    for platform, domains in PLATFORM_DOMAINS.items():
+        if any(host == domain or host.endswith("." + domain) for domain in domains):
+            return platform
     return None
 
 
@@ -40,36 +52,45 @@ UA = (
 
 
 def resolve_redirect(url: str, timeout: int = 15) -> str:
-    """跟随短链 302，拿到最终 URL。失败返回原链接。"""
-    if not any(s in url for s in ("v.douyin.com", "b23.tv", "xhslink.com")):
+    """仅请求已支持平台的分享短链，逐跳校验跳转目的地。"""
+    if urlsplit(url).hostname not in SHORT_LINK_DOMAINS:
         return url
+    current = url
+    platform = detect_platform(url)
     try:
-        r = requests.get(
-            url,
-            headers={"User-Agent": UA},
-            allow_redirects=True,
-            timeout=timeout,
-        )
-        if r.url and r.url != url:
-            return r.url
+        for _ in range(5):
+            with requests.get(current, headers={"User-Agent": UA}, stream=True,
+                              allow_redirects=False, timeout=timeout) as response:
+                location = response.headers.get("Location")
+                if not response.is_redirect or not location:
+                    return current
+            target = urljoin(current, location)
+            if detect_platform(target) != platform:
+                raise ValueError("分享短链跳转到了其他站点，请从原平台复制完整视频链接")
+            if urlsplit(target).hostname not in SHORT_LINK_DOMAINS:
+                return target
+            current = target
     except requests.RequestException:
-        pass
+        return url
     return url
 
 
 def normalize(url: str, platform: str) -> str:
-    """平台相关清洗，返回交给采集器的字符串。"""
-    # 抖音移动端分享页: https://www.iesdouyin.com/share/video/{id}/...
-    # yt-dlp 可直接吃下分享页链接, 不额外处理
-    url = url.strip()
+    """统一 YouTube 单视频 URL，保留其他平台的分 P 和访问参数。"""
     if platform == "youtube":
-        # yt-dlp 能吃短链，但统一成 watch?v= 便于收藏夹去重与任务回显。
-        match = re.search(r"youtu\.be/([A-Za-z0-9_-]{11})", url)
-        if match:
-            return f"https://www.youtube.com/watch?v={match.group(1)}"
-        match = re.search(r"[?&]v=([A-Za-z0-9_-]{11})", url)
-        if match:
-            return f"https://www.youtube.com/watch?v={match.group(1)}"
+        parts = urlsplit(url)
+        path = parts.path.strip("/").split("/")
+        if parts.hostname == "youtu.be":
+            video_id = path[0]
+        elif path == ["watch"]:
+            video_id = parse_qs(parts.query).get("v", [""])[0]
+        elif len(path) == 2 and path[0] in ("shorts", "live", "embed"):
+            video_id = path[1]
+        else:
+            video_id = ""
+        if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+            raise ValueError("请提供 YouTube 单个视频、Shorts 或直播回放页面的链接")
+        return f"https://www.youtube.com/watch?v={video_id}"
     return url
 
 
@@ -81,11 +102,4 @@ def parse_input(text: str) -> Tuple[str, str, str]:
     platform = detect_platform(url)
     if not platform:
         raise ValueError(f"无法识别平台: {url}\n支持: 抖音 / B站 / 小红书 / YouTube")
-    final = normalize(resolve_redirect(url), platform)
-    if detect_platform(final) and detect_platform(final) != platform:
-        platform = detect_platform(final)
-    return platform, url, final
-    final = resolve_redirect(url)
-    if detect_platform(final) and detect_platform(final) != platform:
-        platform = detect_platform(final)
-    return platform, url, final
+    return platform, url, normalize(resolve_redirect(url), platform)

@@ -45,7 +45,8 @@ function videoTitle(value) {
 function failureMessage(job) {
   if (/自动重试中/.test(job.error || "")) return job.error;
   const retryPrefix = Number(job.retry_count) > 0 ? `已自动重试 ${job.retry_count} 次：` : "";
-  if (/cookie|登录|login|验证码|captcha/i.test(job.error || "")) return "视频读取需要重新验证账号登录，请在「账号连接」中重新连接对应平台后重试。";
+  if (/验证码|captcha|限流|too many requests|HTTP 429/i.test(job.error || "")) return "平台暂时限制访问。请暂停重试，或上传你有权处理的本地文件。";
+  if (/cookie|登录|login|sign.in/i.test(job.error || "")) return "请在「账号连接」完成对应平台的登录。平台仍拒绝访问时，可以上传你有权处理的本地文件。";
   const messages = {
     crawl: "暂时未能读取视频，请检查链接及登录状态后重试。",
     metadata: "视频信息读取失败，请稍后重试。",
@@ -112,15 +113,7 @@ function coverUrl(job) {
   return report ? `/api/v1/reports/${encodeURIComponent(report.id)}/cover` : (job.cover_url || job.cover || "");
 }
 
-function creditBlock(job) {
-  const frozen = Number(job.credit_frozen) || 0;
-  const est = Number(job.credit_estimate) || 0;
-  const settled = Number(job.credit_settled) || 0;
-  let label = "";
-  if (job.status === "succeeded" && settled > 0) label = `实际消耗 ${settled.toFixed(2)} 点`;
-  else if (["queued", "running", "pausing", "paused"].includes(job.status) && frozen > 0) label = `已冻结 ${frozen.toFixed(2)} 点`;
-  else if (["failed", "cancelled"].includes(job.status)) label = "额度已退还";
-  if (!label) return "";
+function usageDetails(job) {
   let detail = "";
   try {
     const usage = JSON.parse(job.usage_json || "{}");
@@ -130,11 +123,8 @@ function creditBlock(job) {
     if (usage.llm_calls) parts.push(`${usage.llm_calls} 次调用`);
     if (parts.length) detail = parts.join(" · ");
   } catch (error) { detail = ""; }
-  const delta = job.status === "succeeded" && est > 0 && Math.abs(est - settled) > 0.05
-    ? `<span class="credit-est">预估 ${est.toFixed(1)} →</span> ` : "";
-  const details = detail
-    ? `<details class="credit-details"><summary>用量明细</summary><p>${escape(detail)}</p></details>` : "";
-  return `<span class="job-credit" title="预估按视频时长计算，最终按真实用量结算，多退少补">${delta}${label}</span>${details}`;
+  return detail
+    ? `<details class="credit-details"><summary>模型用量</summary><p>${escape(detail)}</p></details>` : "";
 }
 
 function renderJobs() {
@@ -152,7 +142,7 @@ function renderJobs() {
     if (job.status === "paused") actions += `<button class="text-button" data-job="${escape(job.id)}" data-action="resume">继续</button>`;
     if (!["succeeded", "deleted"].includes(job.status)) actions += `<button class="text-button danger-button" data-job="${escape(job.id)}" data-action="delete">删除</button>`;
     const cover = coverUrl(job);
-    return `<article class="job-row" data-job-id="${escape(job.id)}" data-status="${escape(job.status)}"><div class="job-cover">${cover ? `<img src="${escape(cover)}" alt="">` : `<span aria-hidden="true">视频</span>`}</div><div class="row-main"><p class="job-title">${escape(title)}</p><div class="row-meta"><span>${escape(platforms[job.platform] || "视频")}</span><span>${escape(date(job.created_at))}</span>${creditBlock(job)}</div>${active(job) ? `<progress class="job-progress" max="100" value="${progress}" aria-label="任务阶段进度"></progress>` : ""}${job.error && job.status === "failed" ? `<p class="job-error">${escape(failureMessage(job))}</p><details class="error-details"><summary>技术详情</summary><pre>${escape(job.error)}</pre></details>` : ""}</div><div class="job-state"><span class="job-status"><span class="status-glyph" aria-hidden="true">${job.status === "succeeded" ? "✓" : job.status === "failed" ? "!" : "•"}</span>${status}</span>${job.status === "running" ? `<span class="job-phase">${escape(phases[job.phase] || "处理视频")}</span>` : ""}${actions ? `<div class="row-actions">${actions}</div>` : ""}</div></article>`;
+    return `<article class="job-row" data-job-id="${escape(job.id)}" data-status="${escape(job.status)}"><div class="job-cover">${cover ? `<img src="${escape(cover)}" alt="">` : `<span aria-hidden="true">视频</span>`}</div><div class="row-main"><p class="job-title">${escape(title)}</p><div class="row-meta"><span>${escape(platforms[job.platform] || "视频")}</span><span>${escape(date(job.created_at))}</span>${usageDetails(job)}</div>${active(job) ? `<progress class="job-progress" max="100" value="${progress}" aria-label="任务阶段进度"></progress>` : ""}${job.error && job.status === "failed" ? `<p class="job-error">${escape(failureMessage(job))}</p><details class="error-details"><summary>技术详情</summary><pre>${escape(job.error)}</pre></details>` : ""}</div><div class="job-state"><span class="job-status"><span class="status-glyph" aria-hidden="true">${job.status === "succeeded" ? "✓" : job.status === "failed" ? "!" : "•"}</span>${status}</span>${job.status === "running" ? `<span class="job-phase">${escape(phases[job.phase] || "处理视频")}</span>` : ""}${actions ? `<div class="row-actions">${actions}</div>` : ""}</div></article>`;
   }).join("") : '<p class="empty">还没有处理任务。<a href="#import">导入视频 →</a></p>';
   $("queue-list").innerHTML = rows;
 }
@@ -171,10 +161,10 @@ function notifyJob(job) {
 
 const authStateLabels = {idle: "未连接", starting: "正在启动浏览器", waiting_qr: "等待登录", success: "已连接", expired: "登录超时", error: "连接失败", cancelled: "已取消"};
 const platformMeta = {
-  douyin: {mark: "抖", scope: "收藏 · 赞过", note: "扫码或浏览器登录"},
-  bilibili: {mark: "B", scope: "多收藏夹 · 稍后再看", note: "读取 SESSDATA 登录态"},
-  xhs: {mark: "红", scope: "收藏 · 赞过", note: "浏览器登录"},
-  youtube: {mark: "YT", scope: "播放列表 · Watch Later", note: "导出本机 Cookie"}
+  douyin: {mark: "抖", scope: "收藏 · 赞过", note: "用抖音 App 扫码并在手机确认"},
+  bilibili: {mark: "B", scope: "多收藏夹 · 稍后再看", note: "在新窗口点登录，用哔哩哔哩 App 扫码"},
+  xhs: {mark: "红", scope: "收藏 · 赞过", note: "在新窗口点登录，出现二维码时用小红书 App 扫码"},
+  youtube: {mark: "YT", scope: "播放列表 · Watch Later", note: "在新窗口点登录，使用 Google 账号"}
 };
 
 function renderAuth() {
@@ -194,7 +184,7 @@ function renderAuth() {
       const meta = platformMeta[entry.platform] || {mark: "·", scope: "公开视频", note: "本机登录"};
       const waiting = ["starting", "waiting_qr"].includes(entry.state);
       const status = entry.logged_in
-        ? (entry.state === "success" ? "已连接 · Cookie 已保存" : "已检测到本机登录信息")
+        ? (entry.state === "success" ? "登录完成，可以提交视频链接" : "已检测到本机登录信息")
         : (entry.message || authStateLabels[entry.state] || "未连接");
       const action = waiting ? "waiting" : (entry.logged_in ? "logout" : "start");
       const buttonLabel = {waiting: "等待登录…", logout: "断开连接", start: ["expired", "error"].includes(entry.state) ? "重新连接" : "连接账号"}[action];
@@ -276,21 +266,10 @@ async function route() {
     notice("report-loading", "正在打开报告…");
     $("report-back").href = `#${state.reportFrom}`;
     $("report-back").textContent = state.reportFrom === "jobs" ? "← 返回处理任务" : "← 返回知识库";
-    const toolbar = document.querySelector(".report-toolbar");
-    if (toolbar) toolbar.querySelector(".report-cost")?.remove();
     $("report-frame").removeAttribute("src");
     notice("report-error", "");
     try {
-      const detail = await api(`/reports/${encodeURIComponent(id)}`);
-      const job = state.jobs.find((item) => item.id === (detail?.report?.job_id || detail?.job_id));
-      const spent = Number(job?.credit_settled) || 0;
-      if (toolbar && spent > 0) {
-        const chip = document.createElement("span");
-        chip.className = "report-cost";
-        chip.textContent = `本次消耗 ${spent.toFixed(2)} 点`;
-        chip.title = "按真实用量结算，明细见额度钱包流水";
-        toolbar.appendChild(chip);
-      }
+      await api(`/reports/${encodeURIComponent(id)}`);
       if (location.hash.slice(1) === hash) $("report-frame").src = reportUrl(id, "view") + "?embedded=1&v=" + Date.now();
     } catch (error) {if (location.hash.slice(1) === hash) {notice("report-loading", ""); notice("report-error", error.message, true);}}
   } else $("report-frame").removeAttribute("src");
@@ -309,22 +288,17 @@ $("import-form").addEventListener("submit", async (event) => {
   try {
     const result = await api("/jobs", {method: "POST", body: JSON.stringify({text, analysis_goal: $("analysis-goal").value.trim()})});
     const rejected = result.rejected || [];
-    const estimate = result.estimate;
-    const spendHint = estimate
-      ? `本次预计消耗 ${estimate.low}–${estimate.high} 点（已冻结 ${Number(estimate.freeze) * result.jobs.length} 点，按真实用量多退少补）`
-      : "";
     if (rejected.length) {
       // Keep rejected inputs editable while accepted videos enter the queue.
       $("video-input").value = rejected.map((item) => item.input).join("\n");
-      notice("import-feedback", `已提交 ${result.jobs.length} 个视频；${rejected.length} 条未提交：${rejected.map((item) => `${item.input}：${item.error}`).join("；")}${spendHint ? `。${spendHint}` : ""}`, true);
+      notice("import-feedback", `已提交 ${result.jobs.length} 个视频；${rejected.length} 条未提交：${rejected.map((item) => `${item.input}：${item.error}`).join("；")}`, true);
     } else {
       $("video-input").value = "";
-      notice("import-feedback", `已提交 ${result.jobs.length} 个视频。${spendHint}`);
+      notice("import-feedback", `已提交 ${result.jobs.length} 个视频。`);
       showQueue(true);
     }
     updateInputCount();
     await refresh();
-    loadWallet();
   } catch (error) {notice("import-feedback", error.message, true);}
   finally {$("import-submit").disabled = false; $("import-submit").innerHTML = `开始分析（${submitKey}） <span data-icon="arrowUpRight"></span>`; window.hydrateIcons?.();}
 });
@@ -352,11 +326,9 @@ async function uploadMedia(main, subtitle) {
       const message = typeof detail === "string" ? detail : detail?.hint || detail?.error || "上传未完成，请稍后重试。";
       throw new Error(message);
     }
-    const estimate = body.estimate || {};
-    notice("import-feedback", `已上传《${main.name}》：预计消耗 ${estimate.low}–${estimate.high} 点，已冻结 ${estimate.freeze} 点，完成后按真实用量结算。`);
+    notice("import-feedback", `已上传《${main.name}》，正在排队分析。`);
     showQueue(true);
     await refresh();
-    loadWallet();
   } catch (error) {
     notice("import-feedback", error.message, true);
   } finally {
@@ -921,74 +893,3 @@ $("topic-summary").addEventListener("click", (event) => {
   document.body.append(anchor); anchor.click(); anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 });
-
-/* ---------------------------------------------------------------- 额度钱包 */
-const walletDialog = $("wallet-panel");
-let walletAmount = 200;
-
-async function loadWallet() {
-  try {
-    const data = await api("/wallet");
-    const w = data.wallet;
-    $("wallet-badge").textContent = `${Number(w.available).toFixed(2)} 点`;
-    $("wb-available").textContent = Number(w.available).toFixed(2);
-    $("wb-frozen").textContent = Number(w.frozen).toFixed(2);
-    $("wb-spent").textContent = Number(w.lifetime_spent).toFixed(2);
-    // 余额不足时标红提示
-    $("wallet-badge").classList.toggle("is-low", Number(w.available) < 80);
-    const ledger = data.ledger || [];
-    const kindMap = {freeze: "冻结", settle: "结算", refund: "退还", topup: "充值"};
-    $("wallet-ledger-list").innerHTML = ledger.length
-      ? `<div class="ledger-head"><span>类型</span><span>点数</span><span>时间</span></div>` +
-        ledger.slice(0, 12).map((item) => {
-          const sign = item.amount >= 0 ? "+" : "";
-          const cls = item.amount >= 0 ? "in" : "out";
-          const d = new Date(item.created_at);
-          const ts = `${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`;
-          return `<div class="ledger-row"><span class="ledger-kind">${kindMap[item.kind] || item.kind}</span><span class="ledger-amt ${cls}">${sign}${Number(item.amount).toFixed(2)}</span><span class="ledger-time">${ts}</span></div>`;
-        }).join("")
-      : '<p class="empty">暂无流水</p>';
-  } catch (error) {
-    $("wallet-badge").textContent = "读取失败";
-    console.warn("钱包读取失败", error);
-  }
-}
-
-$("wallet-toggle")?.addEventListener("click", () => {
-  walletDialog.showModal();
-  $("wallet-toggle").setAttribute("aria-expanded", "true");
-  loadWallet();
-});
-$("wallet-close")?.addEventListener("click", () => {
-  walletDialog.close();
-  $("wallet-toggle").setAttribute("aria-expanded", "false");
-});
-walletDialog?.addEventListener("click", (event) => {
-  if (event.target === walletDialog) walletDialog.close();
-});
-document.querySelectorAll(".topup-plan").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".topup-plan").forEach((b) => b.classList.remove("is-on"));
-    btn.classList.add("is-on");
-    walletAmount = Number(btn.dataset.amount);
-  });
-});
-$("topup-confirm")?.addEventListener("click", async () => {
-  const btn = $("topup-confirm");
-  btn.disabled = true; btn.textContent = "充值中…";
-  try {
-    await api("/wallet/topup", {method: "POST", body: JSON.stringify({amount: walletAmount, method: "demo"})});
-    await loadWallet();
-    notice("wallet-feedback", `已充值 ${walletAmount} 点`);
-  } catch (error) {
-    notice("wallet-feedback", error.message, true);
-  } finally {
-    btn.disabled = false; btn.textContent = "确认充值";
-  }
-});
-
-// 提交任务后刷新余额（冻结会变化）
-const origFormSubmit = $("import-form")?.onsubmit;
-document.addEventListener("job:created", loadWallet);
-document.addEventListener("DOMContentLoaded", loadWallet);
-if (document.readyState !== "loading") loadWallet();

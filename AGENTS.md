@@ -25,9 +25,9 @@ sources/links.py → sources/crawl.py（yt-dlp）→ sources/parse_meta.py → a
 - 浏览器插件 `extension/`（MV3）：在抖音/B站/小红书播放页注入悬浮面板，复用入口 1 提交任务，面板内可让页面播放器跳到指定秒；CORS 已放行 `chrome-extension://`。
 - 知识包 `GET /api/v1/reports/{id}/package`：`app/report_package.py` 打包 README（给 Agent 的说明书）+ report.html + 原文 + analysis.json，用户丢给 Agent 即可提炼成 skill。
 
-额度：`config.estimate_credits` 按时长估（25000 + 1900×分钟 token），提交按上限冻结 → 处理中拿到真实时长后 `db.adjust_freeze` 校正 → 完成按真实 usage `db.settle_credits` 多退少补 → `ledger` 留痕。
+模型调用使用用户本机配置的 API。报告任务记录模型用量。
 
-- ZGCI：`hub.zgci.org`（SSL 证书坏，代码里 verify=False / curl 用 -k），key 在 `~/.hermes/.zgci_key`
+- ZGCI：`hub.zgci.org`，启用 TLS 证书校验，key 在 `~/.hermes/.zgci_key`
 - ASR：qwen-asr 整段直传（12 分钟实测可过）；超时/空结果自动降级 30s 分段
 - LLM：glm，注意响应可能带 reasoning_content 字段
 

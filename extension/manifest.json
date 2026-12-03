@@ -1,27 +1,40 @@
 {
   "manifest_version": 3,
   "name": "视萃 · 视频知识萃取",
-  "version": "1.0.0",
-  "description": "在抖音 / B站 / 小红书播放页一键把当前视频变成可回查的知识报告，并可导出成给 Agent 的知识包。",
-  "permissions": ["storage", "activeTab", "scripting", "downloads"],
+  "version": "1.1.0",
+  "description": "在抖音 / B站 / 小红书 / YouTube播放页一键把当前视频变成可回查的知识报告，并可导出成给 Agent 的知识包。",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting",
+    "downloads"
+  ],
   "host_permissions": [
     "http://127.0.0.1:8080/*",
     "http://localhost:8080/*",
     "https://www.douyin.com/*",
     "https://www.bilibili.com/*",
-    "https://www.xiaohongshu.com/*"
+    "https://www.xiaohongshu.com/*",
+    "https://www.youtube.com/*"
   ],
-  "background": { "service_worker": "background.js" },
-  "action": { "default_title": "视萃" },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "视萃"
+  },
   "content_scripts": [
     {
       "matches": [
         "https://www.douyin.com/*",
         "https://douyin.com/*",
         "https://www.bilibili.com/video/*",
-        "https://www.xiaohongshu.com/*"
+        "https://www.xiaohongshu.com/*",
+        "https://www.youtube.com/*"
       ],
-      "js": ["content.js"],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
   ]

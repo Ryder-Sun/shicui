@@ -23,11 +23,19 @@
     }
     if (url.hostname.endsWith("bilibili.com")) {
       const m = url.pathname.match(/\/video\/(BV[0-9A-Za-z]+)/);
-      if (m) return `https://www.bilibili.com/video/${m[1]}`;
+      if (m) {
+        const part = url.searchParams.get("p");
+        return `https://www.bilibili.com/video/${m[1]}${part ? "?p=" + encodeURIComponent(part) : ""}`;
+      }
     }
     if (url.hostname.endsWith("xiaohongshu.com")) {
       const m = url.pathname.match(/\/(?:explore|discovery\/item)\/([0-9a-f]+)/i);
-      if (m) return `https://www.xiaohongshu.com/explore/${m[1]}`;
+      if (m) return url.origin + url.pathname + url.search;
+    }
+    if (url.hostname === "www.youtube.com") {
+      const id = url.pathname === "/watch" ? url.searchParams.get("v")
+        : url.pathname.match(/^\/(?:shorts|live)\/([A-Za-z0-9_-]{11})\/?$/)?.[1];
+      if (/^[A-Za-z0-9_-]{11}$/.test(id || "")) return `https://www.youtube.com/watch?v=${id}`;
     }
     return "";
   }
@@ -342,7 +350,7 @@
 
   function showIdle(message) {
     videoBody(`<p class="err">${escapeHtml(message)}</p>
-      <p class="sub" style="margin:0;">支持的页面：抖音视频页、B站视频页、小红书笔记页。</p>`);
+      <p class="sub" style="margin:0;">支持的页面：抖音视频页、B站视频页、小红书笔记页、YouTube 视频及 Shorts 页面。</p>`);
   }
 
   function showProgress(phase, percent, hint) {
@@ -357,24 +365,12 @@
     videoBody(`
       <p class="big-title">${escapeHtml(title)}</p>
       <p class="meta">${escapeHtml(new URL(url).hostname.replace(/^www\./, ""))}</p>
-      <div class="cost" data-role="cost">正在估算消耗…</div>
       <div class="cta" style="padding:10px 0 0;">
         <button class="primary" data-role="start">开始分析</button>
       </div>
       <p class="sub" style="margin:10px 0 0;">分析通常 1–3 分钟，期间可以继续看视频，不会打断你。</p>`);
     $("start").addEventListener("click", () => submitJob(url));
-    api("/api/v1/credits/estimate").then((res) => {
-      const node = $("cost");
-      if (!node) return;
-      if (!res.ok) { node.textContent = "额度暂不可读，仍可提交。"; return; }
-      const est = res.data;
-      node.innerHTML = `预计消耗 <b>${est.low}–${est.high} 点</b>（按时长结算，多退少补）<br>
-        当前余额 <b>${Number(est.wallet.available).toFixed(1)} 点</b>`;
-      if (!est.affordable) {
-        const btn = $("start");
-        if (btn) { btn.disabled = true; btn.textContent = "余额不足，先充值"; }
-      }
-    });
+
   }
 
   function showExisting(report, url) {
@@ -382,7 +378,7 @@
       <p class="phase">这个视频你分析过</p>
       <p class="big-title">${escapeHtml(report.title || "已生成的报告")}</p>
       <p class="meta">${escapeHtml(report.author || "")}${report.duration_sec ? " · " + fmtClock(report.duration_sec) : ""}
-        · ${escapeHtml(relTime(report.created_at))} · 消耗 ${Number(report.credit_settled || 0).toFixed(2)} 点</p>
+        · ${escapeHtml(relTime(report.created_at))}</p>
       ${report.one_liner ? `<p class="sub">${escapeHtml(report.one_liner)}</p>` : ""}
       <div class="cta" style="padding:0;">
         <button class="primary" data-role="open-existing">打开报告</button>
@@ -390,7 +386,7 @@
       </div>`);
     $("open-existing").addEventListener("click", () => openReport(report.id));
     $("force").addEventListener("click", async () => {
-      if (!confirm("重新分析会再扣一次额度，确定？")) return;
+      if (!confirm("重新分析会再次调用你的模型 API，继续吗？")) return;
       submitJob(url);
     });
   }
@@ -419,10 +415,7 @@
     if (!res.ok) { showError(res.error); return; }
     const job = (res.data.jobs || [])[0];
     if (!job) { showError("服务没有返回任务。"); return; }
-    const est = res.data.estimate;
-    showProgress("排队中", 6, est
-      ? `预计 ${est.low}–${est.high} 点，完成后按真实用量结算。可以继续看视频。`
-      : "已提交，等待处理…");
+    showProgress("排队中", 6, "已提交，等待处理…");
     poll(job.id);
   }
 
@@ -447,7 +440,7 @@
       }
       if (["failed", "cancelled"].includes(job.status)) {
         state.pollTimer = null;
-        showError(job.error || "任务失败，本次额度已退还");
+        showError(job.error || "任务失败");
         return;
       }
       showProgress(PHASES[job.phase] || STATUS[job.status] || "处理中", percent,
@@ -486,8 +479,6 @@
     const analysis = manifest.analysis || {};
     $("report-title").textContent = report.title || "未命名报告";
     const bits = [report.author, report.platform];
-    const spent = Number(report.credit_settled || 0);
-    if (spent > 0) bits.push(`消耗 ${spent.toFixed(2)} 点`);
     bits.push(relTime(report.created_at));
     $("report-meta").textContent = bits.filter(Boolean).join(" · ");
     renderOverview(analysis);
@@ -603,9 +594,7 @@
       return;
     }
     $("library-list").innerHTML = rows.map((item) => {
-      const spent = Number(item.credit_settled || 0);
       const bits = [item.author || "作者未记录", relTime(item.created_at)];
-      if (spent > 0) bits.push(`消耗 ${spent.toFixed(2)} 点`);
       return `<button class="row" data-report="${escapeHtml(item.id)}">
         <strong>${escapeHtml(item.title || "未命名报告")}</strong>
         <small>${bits.map(escapeHtml).join(" · ")}</small>

@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/assets/style.css?v=20261021-composer">
   <link rel="stylesheet" href="/assets/library.css?v=20261021-composer">
   <script defer src="/assets/icons.js?v=20261021-composer"></script>
-  <script defer src="/assets/app.js?v=20261021-composer"></script>
+  <script defer src="/assets/app.js?v=20261203-platform-guide"></script>
   <link rel="stylesheet" href="/assets/navigation.css?v=20261021-composer">
   <link rel="stylesheet" href="/assets/wallet.css?v=20261120">
   <link rel="stylesheet" href="/assets/refine.css?v=20261108-refine2">
@@ -23,37 +23,9 @@
       <a href="#import" data-page="import"><span data-icon="plus"></span>新建分析</a>
       <a href="#library" data-page="library"><span data-icon="library"></span>知识库</a>
     </nav>
-    <button id="wallet-toggle" class="wallet-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="wallet-panel" title="额度钱包">
-      <span class="wallet-icon" aria-hidden="true">◈</span><span id="wallet-badge" class="wallet-badge">— 点</span>
-    </button>
     <button id="account-toggle" class="account-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="account-panel"><span id="account-dot" class="status-dot" aria-hidden="true"></span><span id="account-label">账号连接</span></button>
   </header>
 
-  <dialog id="wallet-panel" class="wallet-panel" aria-labelledby="wallet-heading">
-    <div class="wallet-head">
-      <div><h2 id="wallet-heading">额度钱包</h2><p class="wallet-sub">按真实用量计费 · 余额不足时提交将被拦截</p></div>
-      <button id="wallet-close" class="dialog-close" aria-label="关闭钱包"><span data-icon="close"></span></button>
-    </div>
-    <div class="wallet-balance">
-      <div class="wb-main"><span class="wb-label">可用额度</span><strong id="wb-available">—</strong><span class="wb-unit">点</span></div>
-      <div class="wb-side"><div><span>冻结中</span><b id="wb-frozen">—</b></div><div><span>累计消耗</span><b id="wb-spent">—</b></div></div>
-    </div>
-    <div class="wallet-topup">
-      <h3>充值</h3>
-      <div class="topup-plans">
-        <button type="button" class="topup-plan" data-amount="50">50 点<small>¥5</small></button>
-        <button type="button" class="topup-plan is-on" data-amount="200">200 点<small>¥20</small></button>
-        <button type="button" class="topup-plan" data-amount="500">500 点<small>¥50</small></button>
-      </div>
-      <p class="wallet-note">原型阶段点击即入账，正式版将接支付通道。</p>
-      <p id="wallet-feedback" class="notice" role="status" hidden></p>
-      <button type="button" id="topup-confirm" class="primary">确认充值</button>
-    </div>
-    <div class="wallet-ledger">
-      <h3>最近流水</h3>
-      <div id="wallet-ledger-list" class="ledger-list"><p class="empty">加载中…</p></div>
-    </div>
-  </dialog>
   <dialog id="account-panel" class="account-panel platform-panel" aria-labelledby="account-heading" aria-describedby="account-privacy">
     <header class="platform-panel-head">
       <div>
@@ -70,7 +42,7 @@
     <div id="account-platforms" class="platform-grid"><p class="empty">正在读取连接状态…</p></div>
     <div class="qr-frame"><img id="login-qr" class="qr" alt="使用抖音扫描此登录二维码" hidden><p id="qr-hint" class="qr-hint" hidden>打开抖音扫一扫，完成后此窗口会自动更新。</p></div>
     <footer class="platform-panel-foot">
-      <p class="platform-foot-hint">连接后可在收藏夹里手动勾选视频，分析全程在本机完成。</p>
+      <p class="platform-foot-hint">只连接你要用的平台。登录成功后回到视萃贴链接，也可从收藏夹选择。</p>
       <div class="platform-foot-actions"><span id="account-summary" class="account-summary">—</span><button id="favorites-entry" class="primary" type="button">从收藏夹选择 <span aria-hidden="true">→</span></button></div>
     </footer>
   </dialog>
@@ -95,7 +67,7 @@
         <form id="import-form">
           <textarea id="video-input" name="text" rows="2" placeholder="粘贴视频链接，或直接粘贴平台分享文本" required aria-describedby="input-hint import-feedback"></textarea>
           <div class="composer-bar">
-            <p id="input-hint" class="muted composer-hint">支持完整分享文本，重复输入会自动合并</p>
+            <p id="input-hint" class="muted composer-hint">支持抖音、B 站、小红书和 YouTube，分享文本可直接粘贴</p>
             <span id="input-count" class="muted composer-hint">尚未输入</span>
             <button id="goal-toggle" type="button" class="composer-chip" aria-expanded="false" aria-controls="goal-field">＋ 学习目标</button>
             <button id="upload-open" type="button" class="composer-chip" title="上传手机/电脑里的视频、音频或字幕">＋ 上传文件</button>
@@ -107,10 +79,17 @@
             <label for="analysis-goal">你想从视频中获得什么？<span class="muted">（选填，批量视频使用同一目标）</span></label>
             <textarea id="analysis-goal" name="analysis_goal" rows="2" maxlength="2000" placeholder="例如：我是新手，请整理能照着做的步骤；或帮我准备一份团队分享提纲。"></textarea>
           </div>
-          <p id="credit-hint" class="credit-hint">按视频时长计费：12 分钟约 36 点（¥3.6）。提交时先按预估冻结，完成后按真实用量结算，多退少补。</p>
           <div id="import-feedback" class="notice" role="status" hidden></div>
         </form>
       </div>
+      <details class="import-workspace" id="first-use-guide">
+        <summary>第一次使用</summary>
+        <ol>
+          <li>先在本机配置自己的模型 API 密钥。模型分析使用你配置的服务。</li>
+          <li>有自己的 SRT 或 VTT，可以直接点「上传文件」做第一份报告。使用平台链接时先粘贴链接，遇到登录要求再点「账号连接」。</li>
+          <li>按相应平台的提示完成扫码或登录，回到这里点「开始分析」。任务完成后到「知识库」打开报告，从一个观点点「回查原文」。</li>
+        </ol>
+      </details>
       <section class="recent-section" aria-labelledby="recent-heading"><div class="section-heading"><h2 id="recent-heading">最近报告</h2><a href="#library">查看知识库 <span aria-hidden="true">→</span></a></div><div id="recent-reports" class="report-list"><p class="empty">正在读取报告…</p></div></section>
     </section>
     <section id="page-library" class="page" aria-labelledby="library-heading" hidden>
